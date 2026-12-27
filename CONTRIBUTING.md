@@ -23,7 +23,8 @@ Contributions are very welcome. Please start with a planning step before working
 Changes to the codebase are made through pull requests (PRs). Procedure:
 
 - Fork the repo and create your branch from `main`.
-- Make your changes.
+- Make your changes test-first, proving each test has teeth (seen red for the right reason, then
+  green). The full rules are in [`.agents/skills/tdd-with-teeth/SKILL.md`](.agents/skills/tdd-with-teeth/SKILL.md).
 - Make sure your code lints (using `scripts/lint`).
 - Test your contribution (use `scripts/test`; aim to keep coverage ≥ 99%).
 - Update the documentation.
