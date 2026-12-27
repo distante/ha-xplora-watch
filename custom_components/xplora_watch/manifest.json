@@ -11,8 +11,6 @@
   "issue_tracker": "https://github.com/distante/ha-xplora-watch/issues",
   "requirements": [
     "backoff>=2",
-    "requests>=2",
-    "aiohttp>=3.12",
     "geopy>=2.4",
     "dataclasses-json>=0.6",
     "security>=1.2"
