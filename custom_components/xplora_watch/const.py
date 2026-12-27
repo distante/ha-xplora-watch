@@ -28,6 +28,10 @@ DEMO_CONTACT_ACCOUNT_EMAIL: Final = "demo-contact@xplora-watch.invalid"
 DEMO_OFFLINE_ACCOUNT_EMAIL: Final = "demo-offline@xplora-watch.invalid"
 DEMO_ERROR_ACCOUNT_EMAIL: Final = "demo-error@xplora-watch.invalid"
 DEMO_STALE_ACCOUNT_EMAIL: Final = "demo-stale@xplora-watch.invalid"
+# One sign-in that owns TWO watches ("Ella" and "Finn"), for tests that need several watches on one
+# account (overlapping refreshes on one coordinator must never mix watches). Additive: it is not part
+# of the six-account fan-out set above, and only tests that ask for it use it.
+DEMO_MULTI_WATCH_ACCOUNT_EMAIL: Final = "demo-siblings@xplora-watch.invalid"
 
 URL_OPENSTREETMAP = "https://nominatim.openstreetmap.org/reverse?lat={}&lon={}&format=jsonv2&accept-language={}"
 URL_MAPBOX = "https://api.mapbox.com/geocoding/v5/mapbox.places/{},{}.json?types=address&limit=1&access_token={}&language={}"
