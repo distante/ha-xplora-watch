@@ -52,13 +52,15 @@ DEVICES = {
 ADDRESSES = {WUID_A: "Address A", WUID_B: "Address B"}
 
 
-def _wire_fake_controller(coord: XploraDataUpdateCoordinator, a_paused: asyncio.Event, release_a: asyncio.Event) -> None:
-    """Serve each watch its own status; park watch A inside its locate request until released."""
+def _wire_fake_controller(
+    coord: XploraDataUpdateCoordinator, a_paused: asyncio.Event, release_a: asyncio.Event, park: str = WUID_A
+) -> None:
+    """Serve each watch its own status; park one watch (A by default) inside its locate request until released."""
     devices = {wuid: dict(dev) for wuid, dev in DEVICES.items()}
     coord.controller.getDevice = lambda wuid: devices[wuid]  # type: ignore[method-assign]
 
     async def ask_watch_locate(wuid: str) -> bool:
-        if wuid == WUID_A:
+        if wuid == park:
             a_paused.set()
             await release_a.wait()
         else:
@@ -127,3 +129,34 @@ async def test_different_refreshes_run_side_by_side(coordinator: XploraDataUpdat
         release_a.set()
         await asyncio.gather(task_a, task_b, return_exceptions=True)
     assert coord.data[WUID_A]["step_day"] == DEVICES[WUID_A]["getWatchUserSteps"]["day"]
+
+
+async def test_a_refresh_finishing_last_does_not_undo_another_watchs_update(coordinator: XploraDataUpdateCoordinator) -> None:
+    """Watch A's fresh result must survive watch B's overlapping refresh finishing after it.
+
+    Each refresh used to copy all of `coordinator.data` when it started and write that whole copy
+    back when it finished, so the refresh that finished last restored its stale copy of the OTHER
+    watch -- that watch's fresh update was lost (and its last-update time went backwards).
+    """
+    coord = coordinator
+    b_paused, release_b = asyncio.Event(), asyncio.Event()
+    _wire_fake_controller(coord, b_paused, release_b, park=WUID_B)
+
+    async def set_devices(wuids: list[str] | None = None, functions: Any = None) -> list[str]:
+        return list(wuids or [])
+
+    coord.controller.setDevices = set_devices  # type: ignore[method-assign]
+    # Both watches already show older values from a previous refresh.
+    coord.data = {WUID_A: {"step_day": 1}, WUID_B: {"step_day": 2}}
+
+    task_b = asyncio.create_task(coord.async_update_xplora_data([WUID_B]))
+    await b_paused.wait()  # B has started (and taken its copy) and is waiting on the network
+    await coord.async_update_xplora_data([WUID_A])  # A starts after B and finishes first
+    assert coord.data[WUID_A]["step_day"] == DEVICES[WUID_A]["getWatchUserSteps"]["day"]
+    release_b.set()
+    await task_b
+
+    assert coord.data[WUID_A]["step_day"] == DEVICES[WUID_A]["getWatchUserSteps"]["day"], (
+        "watch B's refresh finished last and put back its stale copy of watch A"
+    )
+    assert coord.data[WUID_B]["step_day"] == DEVICES[WUID_B]["getWatchUserSteps"]["day"]

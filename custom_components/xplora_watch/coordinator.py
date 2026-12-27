@@ -829,10 +829,6 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         this across concurrent callers. Auth recovery is centralized in `_with_recovery`; this
         method only translates the typed exceptions it may surface into `UpdateFailed`.
         """
-        watch_entry = {}
-        if self.data:
-            watch_entry.update(self.data)
-
         # Route the whole login+fetch through the centralized single-flight recovery gate: an
         # expired token (E000004) is recovered once (bounded refresh -> at-most-one re-login) and
         # the fetch retried once, all in `_with_recovery`. Here we only translate the typed
@@ -841,7 +837,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         # "Unexpected error" traceback. Order matters: `XploraConnectionError`/`LoginError`
         # subclass `Error`, so they must precede the generic `Error` clause.
         try:
-            watch_entry.update(await self._with_recovery(lambda: self._init_and_fetch(targets, force_functions)))
+            fetched = await self._with_recovery(lambda: self._init_and_fetch(targets, force_functions))
         except RateLimitError as err:
             # Never retry a 429 ourselves -- that's the whole point of RateLimitError bypassing the
             # per-field retry loops; a re-auth inside a rate-limit window worsens a ban.
@@ -855,10 +851,13 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             # Recovery was attempted and could not help (refused refresh + failed re-login, an
             # unknown/empty refresh outcome surfaced as AuthError, or a generic client error).
             raise UpdateFailed(f"Xplora auth failed: {err}") from err
+        # Merge ONLY the watches this fetch refreshed into the CURRENT data. Never write back a copy
+        # of `self.data` taken before the awaits above: an overlapping refresh for another watch may
+        # have finished in the meantime, and restoring the old copy would undo its update.
         if not self.data:
-            self.data = watch_entry
+            self.data = fetched
         else:
-            self.data.update(watch_entry)
+            self.data.update(fetched)
         # Fold the account-wide notification feed into the plain periodic poll only (not on-demand
         # or per-watch refreshes), so it adds no extra requests beyond the ban-defense cadence.
         if targets is None and not force_functions:
