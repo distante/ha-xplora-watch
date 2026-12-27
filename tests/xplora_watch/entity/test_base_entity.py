@@ -35,6 +35,17 @@ def _make_entity(config_entry: MockConfigEntry, coordinator: XploraDataUpdateCoo
     return XploraBaseEntity(config_entry, None, coordinator, wuid)
 
 
+async def test_device_info_sw_version_is_the_watchs_own(
+    mock_config_entry_phone: MockConfigEntry, coordinator_with_data: XploraDataUpdateCoordinator
+) -> None:
+    """Each watch's device shows ITS firmware version, not whichever watch was refreshed last."""
+    coordinator_with_data.data[DEFAULT_WUID]["os_version"] = "9.9.9"
+
+    entity = _make_entity(mock_config_entry_phone, coordinator_with_data)
+
+    assert entity._attr_device_info["sw_version"] == "9.9.9"
+
+
 async def test_init_sets_device_info_and_watch_uid(
     mock_config_entry_phone: MockConfigEntry, coordinator_with_data: XploraDataUpdateCoordinator
 ) -> None:
@@ -46,7 +57,7 @@ async def test_init_sets_device_info_and_watch_uid(
     assert device_info["identifiers"] == {(DOMAIN, f"{mock_config_entry_phone.unique_id}_{DEFAULT_WUID}")}
     assert device_info["manufacturer"] == MANUFACTURER
     assert device_info["model"] == coordinator_with_data.data[DEFAULT_WUID].get("model")
-    assert device_info["sw_version"] == coordinator_with_data.os_version
+    assert device_info["sw_version"] == coordinator_with_data.data[DEFAULT_WUID]["os_version"]
     # The device name is human-friendly ("<child> Watch (<account token>)"), with the watch id
     # NOT appended. The token differentiates the same watch linked to several accounts; with no
     # alias set yet it is the Account display name ("Parent Name"), shown verbatim.

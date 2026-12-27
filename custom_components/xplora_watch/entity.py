@@ -84,7 +84,7 @@ class XploraBaseEntity(CoordinatorEntity[XploraDataUpdateCoordinator], RestoreEn
             manufacturer=MANUFACTURER,
             model=coordinator.data[self.watch_uid].get("model", DEVICE_NAME),
             name=f"{self.watch_name} {ATTR_WATCH.title()} ({self.account_token})",
-            sw_version=coordinator.os_version,
+            sw_version=coordinator.data[self.watch_uid].get("os_version"),
             configuration_url="https://github.com/distante/ha-xplora-watch/blob/main/README.md",
         )
 
