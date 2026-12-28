@@ -18,6 +18,9 @@ export const PERSONAS = [
   { email: "demo-contact@xplora-watch.invalid", alias: "Contact", role: "contact" },
   { email: "demo-offline@xplora-watch.invalid", alias: "Offline", role: "offline" },
   { email: "demo-error@xplora-watch.invalid", alias: "Error", role: "error" },
+  // ONE sign-in that owns TWO watches ("Ella" and "Finn"), every shown value different. Both devices
+  // carry this alias, so the seeder builds one combined view for it instead of one per device.
+  { email: "demo-siblings@xplora-watch.invalid", alias: "Siblings", role: "siblings", multiWatch: true },
 ];
 
 // The demo dashboard's url_path (matches `seed-demo.mjs`'s DASHBOARD.url_path).

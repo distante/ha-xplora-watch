@@ -9,6 +9,7 @@ integration and sign in with any of the demo accounts below (any password works)
 | `demo-second-parent@xplora-watch.invalid` | Guardian | "Rosa" |
 | `demo-contact@xplora-watch.invalid` | Contact | "Timmy" |
 | `demo-offline@xplora-watch.invalid` | Guardian | "Max" (offline) |
+| `demo-siblings@xplora-watch.invalid` | Guardian | "Ella" and "Finn" (two watches on one account) |
 
 The four accounts let you see the **multi-account service fan-out**: put all four watch devices in one
 area, then a single service call targeting that area acts on the online Guardian watches, skips the
