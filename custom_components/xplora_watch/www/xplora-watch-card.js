@@ -2920,6 +2920,7 @@ class XploraWatchMapCard extends HTMLElement {
     this._mapGen = 0; // generation token so a superseded async map build can't overwrite a newer one
     this._autoRefreshDone = false; // guard so "refresh on render" fires once per card instance
     this._reloading = false; // a reload is in flight (drives the spinner + guards a double press)
+    this._rebuildOnConnect = false; // a detach cancelled a map build; restart it on re-attach
     this._popup = new CardPopupHost(this.shadowRoot, () => this._hass);
   }
 
@@ -2955,7 +2956,20 @@ class XploraWatchMapCard extends HTMLElement {
     return 6; // header + banner + a map roughly the height of the overview card
   }
 
+  connectedCallback() {
+    // A detach cancelled an in-flight map build: start it again now, or the card stays on "Loading
+    // map…" (a hass push only re-renders when the data changed). HA's masonry view detaches and
+    // re-attaches cards when it moves them between columns.
+    if (this._rebuildOnConnect && this._built && this._hass) {
+      this._rebuildOnConnect = false;
+      this._sig = "";
+      this._render();
+    }
+  }
+
   disconnectedCallback() {
+    // Remember a build that was still running, so a re-attach can restart it (connectedCallback).
+    if (this._mapKey && !this._mapEl) this._rebuildOnConnect = true;
     this._resetMap(); // bump _mapGen so an in-flight map build can't mount into a detached shadow root
     this._popup.close();
   }
