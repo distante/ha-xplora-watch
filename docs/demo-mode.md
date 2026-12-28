@@ -11,8 +11,12 @@ integration and sign in with any of the demo accounts below (any password works)
 | `demo-offline@xplora-watch.invalid` | Guardian | "Max" (offline) |
 | `demo-siblings@xplora-watch.invalid` | Guardian | "Ella" and "Finn" (two watches on one account) |
 
-The four accounts let you see the **multi-account service fan-out**: put all four watch devices in one
-area, then a single service call targeting that area acts on the online Guardian watches, skips the
+The first four accounts let you see the **multi-account service fan-out**: put their four watch devices
+in one area, then a single service call targeting that area acts on the online Guardian watches, skips the
 Contact-only one, and reports the offline one as offline — with a partial-success notification listing
 what didn't run. Target only the Contact watch to see the `not_guardian` error, or only the offline
 watch to see `watch_offline`.
+
+The `demo-siblings` account is separate: one sign-in with two watches, where every shown value
+(steps, XCoins, battery, position, unread messages, alarms, silent times, firmware) differs between
+them, so you can check that two watches on one account never show each other's values.

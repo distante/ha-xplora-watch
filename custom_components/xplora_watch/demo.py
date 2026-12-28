@@ -29,17 +29,17 @@ exercised in a live Home Assistant with no servers:
   chip shows the fix age, not the poll time. This is the reachable-but-stale case ADR 0007 exists for
   -- distinct from Offline (no pin) and from Error (raises); here the locate simply returns `False`.
 
-One more sentinel is deliberately NOT part of that six-account set, and only tests that need it use
-it:
-
-- `demo-siblings@xplora-watch.invalid` -- a **Guardian** of TWO watches on one account, "Ella" and
-  "Finn", with every shown value (steps, XCoins, IMEI, position, battery) different between them.
-  It exists so several watches on ONE account -- one coordinator refreshing two watches -- can be
-  exercised, e.g. to prove overlapping refreshes never mix watch values.
-
 Put all six watch devices in one Home Assistant area, then a single service call targeting that
 area fans out across every account: the online Guardians act, the Contact is skipped, and the
 offline watch is reported as offline.
+
+One more sentinel is deliberately NOT part of that six-account set:
+
+- `demo-siblings@xplora-watch.invalid` -- a **Guardian** of TWO watches on one account, "Ella" and
+  "Finn", with every shown value (steps, XCoins, IMEI, position, battery, unread count, firmware,
+  alarms, silent times) different between them.
+  It exists so several watches on ONE account -- one coordinator refreshing two watches -- can be
+  exercised, e.g. to prove overlapping refreshes never mix watch values.
 
 `make_controller()` is the single entry point both `config_flow.py` and `coordinator.py` use to
 build a controller, so the check lives in exactly one place.
@@ -140,9 +140,8 @@ class _DemoWatch:
     imei: str = _DEMO_IMEI
     unread: int = 1
     os_version: str = "1.0.0-demo"
-    # How many of the two demo alarms / silent-time windows this watch has (the first N).
-    alarms: int = 2
-    silents: int = 2
+    alarm_count: int = 2  # of the two demo alarms (the first N)
+    silent_count: int = 2  # of the two demo silent-time windows (the first N)
 
 
 @dataclass(frozen=True)
@@ -376,8 +375,8 @@ _PROFILES: Final[dict[str, _DemoProfile]] = {
                 imei="000000000000008",
                 unread=3,
                 os_version="1.1.0-demo",
-                alarms=1,
-                silents=0,
+                alarm_count=1,
+                silent_count=0,
             ),
         ),
     ),
@@ -517,7 +516,7 @@ class DemoPyXploraApi(PyXploraApi):
         }
 
     async def getWatchAlarm(self, wuid: str) -> list[dict[str, Any]] | FetchError:
-        """Up to two demo alarms (the watch's `alarms`): a school-morning one and a daily bedtime reminder."""
+        """Up to two demo alarms (the watch's `alarm_count`): a school-morning one and a daily bedtime reminder."""
         return [
             {
                 "id": "demo-alarm-1",
@@ -535,10 +534,10 @@ class DemoPyXploraApi(PyXploraApi):
                 "weekRepeat": "1111111",  # every day
                 "status": NormalStatus.ENABLE.value,
             },
-        ][: self._watch(wuid).alarms]
+        ][: self._watch(wuid).alarm_count]
 
     async def getSilentTime(self, wuid: str) -> list[dict[str, Any]] | FetchError:
-        """Up to two demo silent-time windows (the watch's `silents`): school hours and overnight."""
+        """Up to two demo silent-time windows (the watch's `silent_count`): school hours and overnight."""
         return [
             {
                 "id": "demo-silent-1",
@@ -556,7 +555,7 @@ class DemoPyXploraApi(PyXploraApi):
                 "weekRepeat": "1111111",  # every day
                 "status": NormalStatus.ENABLE.value,
             },
-        ][: self._watch(wuid).silents]
+        ][: self._watch(wuid).silent_count]
 
     async def getWatchSafeZones(self, wuid: str) -> list[dict[str, Any]] | FetchError:
         """One safezone matching the profile's `safe_zone_label` scenario (none when outside).

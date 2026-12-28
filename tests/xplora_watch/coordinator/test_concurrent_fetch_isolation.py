@@ -25,6 +25,7 @@ WUID_B = "watch-id-bbbbbbbbbbbbbbbbbbbbbb"
 
 
 def _device(
+    *,
     steps: int,
     imei: str,
     lat: float,
@@ -62,28 +63,28 @@ DEVICES = {
     # Every value differs between the two watches (the mix-up on a real account hit steps, XCoins,
     # unread count, silent times and IMEI), so no mix-up can pass as correct.
     WUID_A: _device(
-        1302,
-        "111111111111111",
-        52.52,
-        13.405,
-        "School",
-        80,
-        "X6",
-        "1.0",
+        steps=1302,
+        imei="111111111111111",
+        lat=52.52,
+        lng=13.405,
+        poi="School",
+        battery=80,
+        model="X6",
+        os_version="1.0",
         xcoin=1440,
         unread=0,
         alarms=[{"id": "alarm-a"}],
         silents=[{"id": "silent-a1"}, {"id": "silent-a2"}],
     ),
     WUID_B: _device(
-        2581,
-        "222222222222222",
-        48.137,
-        11.575,
-        "Park",
-        25,
-        "X5",
-        "2.0",
+        steps=2581,
+        imei="222222222222222",
+        lat=48.137,
+        lng=11.575,
+        poi="Park",
+        battery=25,
+        model="X5",
+        os_version="2.0",
         xcoin=1849,
         unread=4,
         alarms=[],
@@ -227,10 +228,11 @@ async def test_a_refresh_finishing_last_does_not_undo_another_watchs_update(coor
 
 # Per-watch values the coordinator used to keep as its own fields before every refresh kept them
 # local. Each one shared between watches is exactly how one watch came to show another's values.
+# (`_step_day` / `_xcoin` were only type annotations, never real attributes, so they are not listed.)
 _PER_WATCH_FIELDS = (
     "location_name", "licence", "lat", "lng", "poi", "location_accuracy", "locate_type", "last_track_time",
     "unread_msg", "battery", "is_charging", "is_safezone", "safe_zone_label", "is_online", "device",
-    "alarm", "silent", "imei", "watch_id", "os_version", "model", "entity_picture", "_step_day", "_xcoin",
+    "alarm", "silent", "imei", "watch_id", "os_version", "model", "entity_picture",
 )  # fmt: skip
 
 

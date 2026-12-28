@@ -128,6 +128,11 @@ test("two watches refreshed together never show each other's values", async () =
     return window.__xwStates;
   });
 
+  // The recording really caught both refreshes: an entity that published nothing would pass the
+  // check below without proving anything.
+  for (const w of [a, b])
+    expect(recorded.some((s) => s.entity_id === w.ids.last_update), `the recording caught nothing from ${w.name}'s refresh`).toBe(true);
+
   // No published state of one watch ever carried the other watch's value. Collect every one, so a
   // failure names all the mixed-up fields, not just the first.
   const foreign = [];

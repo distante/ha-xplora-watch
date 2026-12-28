@@ -9,6 +9,7 @@ two watches, so a mix-up can't hide behind identical numbers.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -70,24 +71,38 @@ async def _controller(email: str = EMAIL, ids: list[str] | None = None) -> DemoP
     return controller
 
 
-_SHOWN_FIELDS = ("steps", "xcoin", "imei", "lat", "lng", "poi", "battery", "unread", "os_version", "alarms", "silents")
+def _shown(device: dict) -> dict[str, Any]:
+    """The per-watch values a user sees, by name, read from a `getDevice` status dict."""
+    return {
+        "steps": device["getWatchUserSteps"]["day"],
+        "xcoin": device["getWatchUserXCoins"],
+        "imei": device["getWatches"]["imei"],
+        "lat": device["lat"],
+        "lng": device["lng"],
+        "poi": device["poi"],
+        "battery": device["watch_battery"],
+        "unread": device["unreadChatMessageCount"],
+        "os_version": device["getWatches"]["osVersion"],
+        "alarms": len(device["getWatchAlarm"]),
+        "silents": len(device["getSilentTime"]),
+    }
 
 
-def _shown(device: dict) -> tuple:
-    """The per-watch values a user sees, read from a `getDevice` status dict."""
-    return (
-        device["getWatchUserSteps"]["day"],
-        device["getWatchUserXCoins"],
-        device["getWatches"]["imei"],
-        device["lat"],
-        device["lng"],
-        device["poi"],
-        device["watch_battery"],
-        device["unreadChatMessageCount"],
-        device["getWatches"]["osVersion"],
-        len(device["getWatchAlarm"]),
-        len(device["getSilentTime"]),
-    )
+def _shown_in_entry(entry: dict) -> dict[str, Any]:
+    """The same values, by the same names, read from a coordinator watch entry."""
+    return {
+        "steps": entry["step_day"],
+        "xcoin": entry["xcoin"],
+        "imei": entry["imei"],
+        "lat": entry["lat"],
+        "lng": entry["lng"],
+        "poi": entry["poi"],
+        "battery": entry["battery"],
+        "unread": entry["unreadMsg"],
+        "os_version": entry["os_version"],
+        "alarms": len(entry["alarm"]),
+        "silents": len(entry["silent"]),
+    }
 
 
 def test_multi_watch_sentinel_is_a_demo_account() -> None:
@@ -102,7 +117,7 @@ async def test_multi_watch_account_owns_two_watches_with_distinct_values() -> No
     assert controller.getWatchUserNames() == ["Ella", "Finn"]
     shown_a, shown_b = _shown(controller.getDevice(A)), _shown(controller.getDevice(B))
     # Every shown value differs, so a mix-up between the two can never look correct.
-    shared = [f for f, a, b in zip(_SHOWN_FIELDS, shown_a, shown_b, strict=True) if a == b]
+    shared = [name for name, value in shown_a.items() if shown_b[name] == value]
     assert shared == [], f"Ella and Finn show the same {shared}"
     # Both watches belong to the same Guardian account.
     assert controller.getDevice(A)["guardianType"] == controller.getDevice(B)["guardianType"] == "FIRST"
@@ -136,6 +151,9 @@ async def test_single_watch_accounts_are_unchanged(email: str, wuid: str) -> Non
     assert controller.getWatchUserIDs() == [wuid]
     assert controller.getDevice(wuid)["getWatches"]["imei"] == "000000000000000"
     assert await controller.setDevices(["some-unknown-watch"]) == [wuid]
+    # The per-watch demo values the multi-watch account varies keep their single-watch defaults.
+    shown = _shown(controller.getDevice(wuid))
+    assert (shown["unread"], shown["os_version"], shown["alarms"], shown["silents"]) == (1, "1.0.0-demo", 2, 2)
 
 
 def _entry(hass: HomeAssistant) -> MockConfigEntry:
@@ -193,17 +211,5 @@ async def test_overlapping_refreshes_on_the_multi_watch_account_keep_each_watch_
 
     for wuid, data in ((A, data_a), (B, data_b)):
         entry = data[wuid]
-        got = (
-            entry["step_day"],
-            entry["xcoin"],
-            entry["imei"],
-            entry["lat"],
-            entry["lng"],
-            entry["poi"],
-            entry["battery"],
-            entry["unreadMsg"],
-            entry["os_version"],
-            len(entry["alarm"]),
-            len(entry["silent"]),
-        )
+        got = _shown_in_entry(entry)
         assert got == expected[wuid], f"watch {wuid[-1]} got {got}, expected its own {expected[wuid]}"
