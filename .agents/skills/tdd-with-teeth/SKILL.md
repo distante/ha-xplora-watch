@@ -18,7 +18,8 @@ Run it per test, not per batch.
 3. **Red again.** Break or remove the implementation of the exact behaviour the test protects. Done
    when the test fails for the right reason. If it stays green, find out which is true before going
    on: the break changed nothing (try a real break), or the test is toothless (fix the test).
-4. **Green again.** Restore the implementation. Done when the test and the full suite pass.
+4. **Green again.** Restore the implementation (see "Restore to what you had" below; never a blind
+   `git checkout HEAD`). Done when the test and the full suite pass.
 
 **Guards** are tests that pass from the start: they protect existing behaviour, or were written
 after the code. Step 1 cannot apply to them, so step 3 is their only proof and is mandatory.
@@ -44,8 +45,49 @@ right-reason red once the thing exists.
 
 - Break the specific behaviour the test claims to protect, not something nearby.
 - Confirm the break really changes behaviour. A break that is a no-op proves nothing either way.
-- Prefer reverting to the pre-change code (e.g. `git stash` or `git checkout <base> -- <file>`) over
-  hand-made breaks when that code exists; it is the most honest "implementation gone".
+- Prefer reverting to the pre-change code (e.g. `git checkout <base> -- <file>`) over hand-made breaks
+  when that code exists; it is the most honest "implementation gone". Take the snapshot below first.
+
+### Restore to what you had, never blindly to HEAD
+
+After the break you must get back the exact code you had before it. HEAD is often NOT that code:
+it is missing every change you have not committed yet. Restoring to HEAD throws those changes away
+without any warning.
+
+**Option A (default): take a snapshot before you break anything.**
+
+```bash
+git diff HEAD --stat                 # 1. note what is changed right now
+SNAP=$(git stash create); SNAP=${SNAP:-HEAD}; echo "$SNAP"   # 2. snapshot; write the printed id down
+git checkout <base> -- <file>        # 3. break (any break), run the test, read the red
+git checkout "$SNAP" -- <file>       # 4. restore the file from the snapshot
+git diff "$SNAP" -- <file>           # 5. must print nothing
+git diff HEAD --stat                 # 6. must print exactly what step 1 printed
+```
+
+- `git stash create` saves your uncommitted changes as a snapshot and prints its id. It does not
+  change your files. When nothing is uncommitted it prints nothing, so `${SNAP:-HEAD}` falls back
+  to HEAD, which is then the same as what you had.
+- If your shell forgets variables between commands, type the printed id in place of `"$SNAP"`. If
+  you lost the id, stop; do not use HEAD.
+- Take a new snapshot before every break. Never reuse one from an earlier test: it would undo the
+  work you did since.
+- Restore every file you broke from that snapshot, and run step 5 for each of them.
+- The snapshot skips files never added with `git add`. Don't break such a file this way; break it by
+  hand and undo the edit by hand.
+
+**Option B: commit first.** Commit all uncommitted changes to the files you will break. Then HEAD is
+what you had, and `git checkout HEAD -- <file>` restores it safely. Run steps 1 and 6 anyway.
+
+**Always check.** Step 5 must print nothing, and step 6 must match step 1. If not, stop and fix it
+before you go on. Use `git diff HEAD --stat`, not plain `git diff --stat`: restoring a file from a
+commit also stages it, so plain `git diff` would stop showing it even when nothing was lost.
+
+**Don't:**
+
+- Don't use plain `git stash` to break. It also stashes your new tests, so you no longer run the
+  test you meant to prove.
+- Don't restore to HEAD (`git checkout HEAD -- <file>`) while that file has uncommitted changes.
 
 ## Reporting teeth
 
