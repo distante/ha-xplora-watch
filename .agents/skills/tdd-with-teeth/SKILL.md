@@ -54,15 +54,24 @@ After the break you must get back the exact code you had before it. HEAD is ofte
 it is missing every change you have not committed yet. Restoring to HEAD throws those changes away
 without any warning.
 
+`<base>` is the commit before your change (e.g. the output of `git merge-base HEAD origin/main`).
+Replace `<base>` and `<file>` with real values before you run a command; the shell rejects them
+as-is.
+
 **Option A (default): take a snapshot before you break anything.**
 
 ```bash
-git diff HEAD --stat                 # 1. note what is changed right now
-SNAP=$(git stash create); SNAP=${SNAP:-HEAD}; echo "$SNAP"   # 2. snapshot; write the printed id down
-git checkout <base> -- <file>        # 3. break (any break), run the test, read the red
-git checkout "$SNAP" -- <file>       # 4. restore the file from the snapshot
-git diff "$SNAP" -- <file>           # 5. must print nothing
-git diff HEAD --stat                 # 6. must print exactly what step 1 printed
+git diff HEAD --stat > "${TMPDIR:-/tmp}/before-break.txt"     # 1. save what is changed right now
+SNAP=$(git stash create); SNAP=${SNAP:-HEAD}; echo "$SNAP"     # 2. snapshot; write the printed id down
+git checkout <base> -- <file>                                  # 3. break
+```
+
+Stop here. Run the test and read the red. Only then go on:
+
+```bash
+git checkout "$SNAP" -- <file>                                 # 4. restore the file from the snapshot
+git diff "$SNAP" -- <file>                                     # 5. must print nothing
+git diff HEAD --stat | diff - "${TMPDIR:-/tmp}/before-break.txt"   # 6. must print nothing
 ```
 
 - `git stash create` saves your uncommitted changes as a snapshot and prints its id. It does not
@@ -73,15 +82,19 @@ git diff HEAD --stat                 # 6. must print exactly what step 1 printed
 - Take a new snapshot before every break. Never reuse one from an earlier test: it would undo the
   work you did since.
 - Restore every file you broke from that snapshot, and run step 5 for each of them.
-- The snapshot skips files never added with `git add`. Don't break such a file this way; break it by
-  hand and undo the edit by hand.
+- If the file does not exist in `<base>` (it is new in your change), step 3 fails: break it by hand
+  instead. Step 4 still restores it, as long as it was added with `git add`.
+- The snapshot skips files never added with `git add`. Break and restore such a file by hand.
+- Step 4 also stages the file (`git status` shows `M ` instead of ` M`). This is harmless; leave it.
 
-**Option B: commit first.** Commit all uncommitted changes to the files you will break. Then HEAD is
-what you had, and `git checkout HEAD -- <file>` restores it safely. Run steps 1 and 6 anyway.
+**Option B: commit first**, only if you are allowed to commit now; otherwise use Option A. Commit
+all uncommitted changes to the files you will break. Then HEAD is what you had, and
+`git checkout HEAD -- <file>` restores it safely. Run steps 1 and 6 anyway, and for step 5 use
+`git diff HEAD -- <file>`.
 
-**Always check.** Step 5 must print nothing, and step 6 must match step 1. If not, stop and fix it
-before you go on. Use `git diff HEAD --stat`, not plain `git diff --stat`: restoring a file from a
-commit also stages it, so plain `git diff` would stop showing it even when nothing was lost.
+**Always check.** Steps 5 and 6 must print nothing. If not, stop and fix it before you go on. Use
+`git diff HEAD`, not plain `git diff`: step 4 stages the file, so plain `git diff` would stop
+showing it even when nothing was lost.
 
 **Don't:**
 
