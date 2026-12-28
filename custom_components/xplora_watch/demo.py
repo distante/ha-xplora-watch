@@ -36,8 +36,8 @@ offline watch is reported as offline.
 One more sentinel is deliberately NOT part of that six-account set:
 
 - `demo-siblings@xplora-watch.invalid` -- a **Guardian** of TWO watches on one account, "Ella" and
-  "Finn", with every shown value (steps, XCoins, IMEI, position, battery, unread count, firmware,
-  alarms, silent times) different between them.
+  "Finn", whose steps, XCoins, IMEI, position, battery, unread count, firmware, alarms and silent
+  times all differ. Their safe-zone state is the same for both.
   It exists so several watches on ONE account -- one coordinator refreshing two watches -- can be
   exercised, e.g. to prove overlapping refreshes never mix watch values.
 
@@ -456,7 +456,7 @@ class DemoPyXploraApi(PyXploraApi):
         return True
 
     async def reload_watch_list(self, *args: Any, **kwargs: Any) -> None:
-        """No-op: the demo account's single watch is seeded in `init`; there is no server to refetch."""
+        """No-op: the demo account's watches are seeded in `init`; there is no server to refetch."""
         return None
 
     async def setDevices(self, ids: str | list[str] | None = None, functions: frozenset[WatchFunction] = ALL_WATCH_FUNCTIONS) -> list[str]:
@@ -470,7 +470,7 @@ class DemoPyXploraApi(PyXploraApi):
         return await self._setDevices(wanted or list(self._watches), functions=functions)
 
     async def getDeviceList(self) -> dict[str, dict[str, Any]]:
-        """Synthetic `deviceList` entry for this account's watch (online, at the profile's location).
+        """Synthetic `deviceList` entries, one per watch on this account (online, at the profile's location).
 
         Carries the watch-model fields (`swKey`/`osVersion`/`groupName`) that `_setDevice`
         now reads straight from the deviceList item instead of a separate `Watches` call, plus the
@@ -725,7 +725,7 @@ class DemoPyXploraApi(PyXploraApi):
     async def getNotifications(self, uid: str = "", offset: int = 0, limit: int = 20) -> list[SimpleChat]:
         """A network-free notification feed so the call/SOS/power/low-battery surface is demoable.
 
-        One synthetic entry per category, all routed to this account's watch via `sender.id`. No real
+        One synthetic entry per category, all routed to this account's primary watch via `sender.id`. No real
         CALL_LOG was ever captured, so the call entry is built from the documented fields (ref:XW-020):
         a missed incoming call. Newest-first, like the real feed.
         """

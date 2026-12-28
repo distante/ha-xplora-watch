@@ -15,7 +15,8 @@ from tests.xplora_watch.fixtures.graphql_payloads import (
 async def test_data_loop_happy_path(coordinator: XploraDataUpdateCoordinator) -> None:
     """Default fixtures: battery/charging/online status all come from the single deviceList call."""
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     entry = data[DEFAULT_WUID]
     assert entry["battery"] == 80
@@ -40,7 +41,8 @@ async def test_data_loop_overlays_fresh_fix_over_stale_device_list(coordinator: 
     graphql_operations["WatchLastLocate"]["data"]["watchLastLocate"]["tm"] = 1700000600
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     entry = data[DEFAULT_WUID]
     assert entry["battery"] == 25  # fresh fix wins over the stale deviceList battery (80)
@@ -60,7 +62,8 @@ async def test_data_loop_inverts_is_in_safe_zone(coordinator: XploraDataUpdateCo
     graphql_operations["WatchLastLocate"] = {"data": make_watch_last_locate_payload(is_in_safe_zone=True)}
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID]["isSafezone"] is False
 
@@ -72,7 +75,8 @@ async def test_data_loop_carries_watch_reported_safezone_label(coordinator: Xplo
     and `WatchLastLocate` carry the field (the default fixtures report "Home").
     """
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID]["safeZoneLabel"] == "Home"
 
@@ -91,7 +95,8 @@ async def test_data_loop_overlays_fresh_fix_safezone_label(coordinator: XploraDa
     graphql_operations["WatchLastLocate"] = {"data": fresh}
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID]["safeZoneLabel"] == "School"
 
@@ -101,7 +106,8 @@ async def test_data_loop_offline_when_device_list_reports_offline(coordinator: X
     graphql_operations["deviceList"] = {"data": make_device_list_payload(online_status="OFFLINE")}
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID]["isOnline"] is False
 
@@ -119,7 +125,8 @@ async def test_data_loop_non_admin_no_response_is_still_ok(coordinator: XploraDa
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
     coordinator.is_admin[DEFAULT_WUID] = False  # secondary guardian / contact
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID][ATTR_LAST_UPDATE_STATUS] == LAST_UPDATE_OK
 
@@ -134,6 +141,7 @@ async def test_data_loop_admin_no_response_records_no_response(coordinator: Xplo
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
     coordinator.is_admin[DEFAULT_WUID] = True  # primary guardian
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID][ATTR_LAST_UPDATE_STATUS] == LAST_UPDATE_NO_RESPONSE

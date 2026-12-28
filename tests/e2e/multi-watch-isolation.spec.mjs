@@ -7,7 +7,7 @@ import { personaByRole, viewPath } from "./demo-personas.mjs";
 
 // Browser e2e: two watches on ONE account, refreshed at the same time, must never show each other's
 // values. Demo account only, never a real login (ADR 0009): the "Siblings" persona owns two watches
-// ("Ella" and "Finn") whose every shown value differs, so a mix-up can't hide behind equal numbers.
+// ("Ella" and "Finn") whose checked values all differ, so a mix-up can't hide behind equal numbers.
 //
 // Why record EVERY published state and not just the final one: a refresh that finishes last used to
 // write back its own (stale) copy of all watches, which could overwrite a wrong value with an older
@@ -103,6 +103,11 @@ test("two watches refreshed together never show each other's values", async () =
     return ids.map((eid) => hass.devices[hass.entities[eid].device_id].sw_version);
   }, [a.ids.tracker, b.ids.tracker]);
   expect(firmware[0], `${a.name} and ${b.name} show the same firmware`).not.toEqual(firmware[1]);
+
+  // With "refresh on card render" on, the map cards' own refresh could merge with the presses below
+  // and make the timing check meaningless; the seeder pins it off.
+  for (const [w, s] of [[a, start[0]], [b, start[1]]])
+    expect(s.tracker.attributes.refresh_on_card_render, `${w.name} has "refresh on card render" on`).toBe(false);
 
   // Record every state HA publishes from now on, over the frontend's own authenticated connection.
   await page.evaluate(async () => {

@@ -17,6 +17,6 @@ Contact-only one, and reports the offline one as offline — with a partial-succ
 what didn't run. Target only the Contact watch to see the `not_guardian` error, or only the offline
 watch to see `watch_offline`.
 
-The `demo-siblings` account is separate: one sign-in with two watches, where every shown value
-(steps, XCoins, battery, position, IMEI, unread messages, alarms, silent times, firmware) differs between
-them, so you can check that two watches on one account never show each other's values.
+The `demo-siblings` account is separate: one sign-in with two watches whose steps, XCoins, battery,
+position, IMEI, unread messages, alarms, silent times and firmware all differ (their safe-zone state is
+the same), so you can check that two watches on one account never show each other's values.

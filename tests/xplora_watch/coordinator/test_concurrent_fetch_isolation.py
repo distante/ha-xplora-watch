@@ -65,7 +65,7 @@ def _device(
 
 
 DEVICES = {
-    # Every value differs between the two watches (the mix-up on a real account hit steps, XCoins,
+    # Every value asserted below differs between the two watches (the mix-up on a real account hit steps, XCoins,
     # unread count, silent times and IMEI), so no mix-up can pass as correct.
     WUID_A: _device(
         steps=1302,
@@ -132,12 +132,12 @@ async def test_overlapping_refreshes_keep_each_watch_own_values(coordinator: Xpl
 
     task_a = asyncio.create_task(coord.data_loop([WUID_A], 10, False, include_chats=False))
     await a_paused.wait()
-    data_b = await coord.data_loop([WUID_B], 10, False, include_chats=False)
+    await coord.data_loop([WUID_B], 10, False, include_chats=False)
     release_a.set()
-    data_a = await task_a
+    await task_a
 
-    for wuid, data in ((WUID_A, data_a), (WUID_B, data_b)):
-        entry, dev = data[wuid], DEVICES[wuid]
+    for wuid in (WUID_A, WUID_B):
+        entry, dev = coord.data[wuid], DEVICES[wuid]
         got = (
             entry["step_day"],
             entry["xcoin"],
@@ -219,7 +219,7 @@ async def test_a_refresh_finishing_last_does_not_undo_another_watchs_update(coor
     coord.data = {WUID_A: {"step_day": 1}, WUID_B: {"step_day": 2}}
 
     task_b = asyncio.create_task(coord.async_update_xplora_data([WUID_B]))
-    await b_paused.wait()  # B has started (and taken its copy) and is waiting on the network
+    await b_paused.wait()  # B has started and is waiting on the network
     await coord.async_update_xplora_data([WUID_A])  # A starts after B and finishes first
     assert coord.data[WUID_A]["step_day"] == DEVICES[WUID_A]["getWatchUserSteps"]["day"]
     release_b.set()

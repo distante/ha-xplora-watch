@@ -2,8 +2,8 @@
 
 Additive to the six single-watch demo accounts (`test_demo_accounts.py`, untouched): it exists so
 tests can exercise several watches on ONE account -- one coordinator refreshing two watches -- which
-is where overlapping refreshes used to mix watch values. Every visible value differs between the
-two watches, so a mix-up can't hide behind identical numbers.
+is where overlapping refreshes used to mix watch values. Every value these tests check differs
+between the two watches, so a mix-up can't hide behind identical numbers.
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ async def test_multi_watch_account_owns_two_watches_with_distinct_values() -> No
     assert controller.getWatchUserIDs() == [A, B]
     assert controller.getWatchUserNames() == ["Ella", "Finn"]
     shown_a, shown_b = _shown(controller.getDevice(A)), _shown(controller.getDevice(B))
-    # Every shown value differs, so a mix-up between the two can never look correct.
+    # Every value checked here differs, so a mix-up between the two can never look correct.
     shared = [name for name, value in shown_a.items() if shown_b[name] == value]
     assert shared == [], f"Ella and Finn show the same {shared}"
     # Both watches belong to the same Guardian account.
@@ -227,13 +227,13 @@ async def test_overlapping_refreshes_on_the_multi_watch_account_keep_each_watch_
     expected = {wuid: _shown(controller.getDevice(wuid)) for wuid in (A, B)}
 
     with patch("custom_components.xplora_watch.coordinator.LOCATE_POLL_DELAYS", (0.05, 0.05)):
-        data_a, data_b = await asyncio.gather(
+        await asyncio.gather(
             coordinator.data_loop([A], 10, False, include_chats=False),
             coordinator.data_loop([B], 10, False, include_chats=False),
         )
 
-    for wuid, data in ((A, data_a), (B, data_b)):
-        entry = data[wuid]
+    for wuid in (A, B):
+        entry = coordinator.data[wuid]
         got = _shown_in_entry(entry)
         assert got == expected[wuid], f"watch {wuid[-1]} got {got}, expected its own {expected[wuid]}"
 

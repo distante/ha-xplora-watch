@@ -31,7 +31,7 @@ from tests.xplora_watch.fixtures.rest_payloads import (
 
 async def test_get_map_uses_openstreetmap_by_default(coordinator: XploraDataUpdateCoordinator) -> None:
     """With the default MAPS[0] option and lat/lng set, openstreetmap() is used."""
-    location_name, licence = await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050)
+    location_name, licence = await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050, None)
 
     assert location_name == OPENSTREETMAP_REVERSE_GEOCODE["display_name"]
     assert licence == OPENSTREETMAP_REVERSE_GEOCODE["licence"]
@@ -48,13 +48,13 @@ async def test_get_map_caches_unchanged_fix(coordinator: XploraDataUpdateCoordin
     # Patch the provider so we can count network hits without depending on the HTTP mock.
     monkeypatch.setattr(coordinator, "openstreetmap", fake_osm)
 
-    await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050)  # cache miss -> geocode
+    await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050, None)  # cache miss -> geocode
     # Same fix -> cache hit, NO geocode, and the cached address is returned.
-    assert await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050) == ("Cached Place", "lic")
+    assert await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050, None) == ("Cached Place", "lic")
     assert calls["n"] == 1
 
     # A genuine position change must re-geocode (exact-match cache, never a stale address).
-    await coordinator.get_map(DEFAULT_WUID, 48.8566, 2.3522)
+    await coordinator.get_map(DEFAULT_WUID, 48.8566, 2.3522, None)
     assert calls["n"] == 2
 
 
@@ -68,8 +68,8 @@ async def test_get_map_cache_is_per_watch(coordinator: XploraDataUpdateCoordinat
 
     monkeypatch.setattr(coordinator, "openstreetmap", fake_osm)
 
-    await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050)
-    await coordinator.get_map("a-different-watch-uid", 52.5200, 13.4050)
+    await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050, None)
+    await coordinator.get_map("a-different-watch-uid", 52.5200, 13.4050, None)
     assert calls["n"] == 2
 
 
@@ -84,15 +84,15 @@ async def test_get_map_does_not_cache_failed_lookup(coordinator: XploraDataUpdat
 
     monkeypatch.setattr(coordinator, "openstreetmap", fake_osm)
 
-    await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050)  # miss -> geocode, no address -> uncached
+    await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050, None)  # miss -> geocode, no address -> uncached
     # Same fix, prior lookup failed -> retry, not a cache hit.
-    assert await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050) == (None, None)
+    assert await coordinator.get_map(DEFAULT_WUID, 52.5200, 13.4050, None) == (None, None)
     assert calls["n"] == 2
 
 
 async def test_get_map_noop_when_lat_lng_none(coordinator: XploraDataUpdateCoordinator) -> None:
     """get_map() resolves nothing (and makes no request) when lat/lng are None."""
-    assert await coordinator.get_map(DEFAULT_WUID, None, None) == (None, None)
+    assert await coordinator.get_map(DEFAULT_WUID, None, None, None) == (None, None)
 
 
 async def test_get_map_uses_opencagedata_when_configured(hass: HomeAssistant, mock_geocoding_opencage) -> None:
@@ -121,7 +121,7 @@ async def test_get_map_uses_opencagedata_when_configured(hass: HomeAssistant, mo
 
     coord = XploraDataUpdateCoordinator(hass, entry)
     await coord.init(session=aiohttp_client.async_get_clientsession(hass))
-    location_name, licence = await coord.get_map(DEFAULT_WUID, 52.5200, 13.4050)
+    location_name, licence = await coord.get_map(DEFAULT_WUID, 52.5200, 13.4050, None)
 
     assert location_name == OPENCAGEDATA_REVERSE_GEOCODE["results"][0]["formatted"]
     assert licence == OPENCAGEDATA_REVERSE_GEOCODE["licenses"][0]["url"]
@@ -150,7 +150,7 @@ async def test_openstreetmap_content_type_error_falls_back_to_mapbox(
 
     coord = XploraDataUpdateCoordinator(hass, mock_config_entry_phone)
     await coord.init(session=aiohttp_client.async_get_clientsession(hass))
-    location_name, licence = await coord.get_map(DEFAULT_WUID, 52.5200, 13.4050)
+    location_name, licence = await coord.get_map(DEFAULT_WUID, 52.5200, 13.4050, None)
 
     assert location_name == MAPBOX_REVERSE_GEOCODE["features"][0]["place_name"]
     assert licence == MAPBOX_REVERSE_GEOCODE["attribution"]

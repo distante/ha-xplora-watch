@@ -14,7 +14,7 @@ cover the matrix (`tests/e2e/demo-personas.mjs` is the single source of truth): 
 `Mom` (second Guardian), `Contact` (a non-guardian Contact), `Offline` (a Guardian whose watch is
 offline), `Error` (a Guardian whose watch loads normally but whose *forced* re-fix fails, so a
 card's Reload button can be seen recovering from a rejected press), and `Siblings` (one account with
-two watches, "Ella" and "Finn", whose every shown value differs, so refreshing both at once can be
+two watches, "Ella" and "Finn", whose checked values all differ, so refreshing both at once can be
 checked for mixed-up values).
 
 ## Self-contained harness — one command

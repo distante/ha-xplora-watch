@@ -115,8 +115,8 @@ async def test_last_tracking_is_none_when_fix_time_unknown(
 
     monkeypatch.setattr(coord.controller, "askWatchLocate", _not_reachable)
     monkeypatch.setattr(coord.controller, "loadWatchLocation", _no_fresh_fix)
-    data = await coord.data_loop([DEFAULT_WUID], 10, False, include_chats=False)
-    coord.data[DEFAULT_WUID] = data[DEFAULT_WUID]
+    await coord.data_loop([DEFAULT_WUID], 10, False, include_chats=False)
+    data = coord.data
     tracker = _make_tracker(hass, mock_config_entry_phone, coord)
 
     assert data[DEFAULT_WUID]["lastTrackTime"] is None

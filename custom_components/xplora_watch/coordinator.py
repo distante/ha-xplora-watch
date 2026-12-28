@@ -102,8 +102,8 @@ class _LocationValues(TypedDict):
     lat: float | None
     lng: float | None
     poi: str | None
-    location_accuracy: Any
-    locate_type: Any
+    location_accuracy: int | None
+    locate_type: str | None
     last_track_time: str | None
 
 
@@ -592,7 +592,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
                 return True
         return False
 
-    async def _fetch_watch_entry(self, targets: list[str] | None, force_functions: bool = False) -> dict[str, Any]:
+    async def _fetch_watch_entry(self, targets: list[str] | None, force_functions: bool = False) -> None:
         """Resolve the target watch UUIDs and fetch their data via `data_loop`.
 
         Extracted out of `async_update_xplora_data` so the `AuthError` recovery path below
@@ -673,7 +673,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         self._update_is_admin(wuids)
 
         opts = self._resolved
-        return await self.data_loop(
+        await self.data_loop(
             wuids, opts.message, opts.remove_message, opts.auto_mark_read, include_chats=include_chats, include_history=include_history
         )
 
@@ -837,7 +837,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             return list(self.controller.getWatchUserIDs())
         return []
 
-    async def _init_and_fetch(self, targets: list[str] | None, force_functions: bool) -> dict[str, Any]:
+    async def _init_and_fetch(self, targets: list[str] | None, force_functions: bool) -> None:
         """One login-gated network fetch, as a unit routed through `_with_recovery`.
 
         `init(forceLogin=False)` is a cheap no-op once the token is valid (its own
@@ -845,7 +845,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         retry costs nothing -- it just guarantees the fetch always runs against a live session.
         """
         await self.init(aiohttp_client.async_get_clientsession(self.hass))
-        return await self._fetch_watch_entry(targets, force_functions=force_functions)
+        await self._fetch_watch_entry(targets, force_functions=force_functions)
 
     async def _fetch_and_store_xplora_data(self, targets: list[str] | None, force_functions: bool) -> dict[str, Any]:
         """Perform the actual network fetch and store the result (one run per request signature).
@@ -877,8 +877,8 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             # unknown/empty refresh outcome surfaced as AuthError, or a generic client error).
             raise UpdateFailed(f"Xplora auth failed: {err}") from err
         # `data_loop` already stored each watch into `self.data` the moment it was fetched (see
-        # `_store_watch`), so there is nothing left to merge here -- merging the returned data again would
-        # put back this refresh's older copy of a watch over a newer overlapping update.
+        # `_store_watch`), so there is nothing left to merge here. Never merge a copy kept from earlier in
+        # this refresh: it would put back an older watch over a newer overlapping update.
         # Fold the account-wide notification feed into the plain periodic poll only (not on-demand
         # or per-watch refreshes), so it adds no extra requests beyond the ban-defense cadence.
         if targets is None and not force_functions:
@@ -1001,7 +1001,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         auto_mark_read: bool = False,
         include_chats: bool = True,
         include_history: bool = False,
-    ) -> dict:
+    ) -> None:
         """Fetch and parse Xplora data.
 
         `include_chats=False` skips the per-watch chat fetch (the `Chats` request) and carries the
@@ -1012,7 +1012,6 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         merges the result into the retained, accumulated location-history store (the bounded slice
         the sensor shows is always read from that store, so a skipped fetch just carries it forward).
         """
-        data = {}
         # Each watch is stored into `self.data` as it finishes (`_store_watch`); start from an empty
         # dict, never `None`, so an account with no watches still ends up with `{}`.
         if self.data is None:
@@ -1096,10 +1095,8 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
                 responded,
                 self.is_admin.get(wuid, False),
             )
-            data.update(watch_data)
             self._store_watch(watch_data)
             self._log_watch_values(wuid, watch_data[wuid])
-        return data
 
     def _store_watch(self, watch_data: dict[str, Any]) -> None:
         """Store one freshly fetched watch into the CURRENT `coordinator.data`, right away.
@@ -1108,8 +1105,9 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         watches one after another, so holding watch A until watch B is done would let the poll put
         back its older A over an Update for A that finished in between, and would throw A away if
         B's fetch then failed. Never write back a copy of `self.data` taken before a network wait
-        either: that would undo another watch's overlapping update. Publishing to entities is left
-        to the caller, once the whole refresh has succeeded.
+        either: that would undo another watch's overlapping update. The caller publishes to entities
+        only once the whole refresh has succeeded, but a stored watch is readable from
+        `coordinator.data` right away, and any other publish (an overlapping refresh) shows it.
         """
         self.data.update(watch_data)
 
@@ -1326,7 +1324,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             "last_track_time": self._fix_time_iso(device.get("tm")),
         }
 
-    async def get_map(self, wuid: str, lat: float | None, lng: float | None, poi: str | None = None) -> tuple[str | None, str | None]:
+    async def get_map(self, wuid: str, lat: float | None, lng: float | None, poi: str | None) -> tuple[str | None, str | None]:
         """Reverse-geocode a watch's fix to `(address, licence)` (cached when unchanged).
 
         Reverse geocoding (OpenStreetMap / OpenCage, with a Mapbox fallback) is a third-party HTTP

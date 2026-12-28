@@ -102,6 +102,9 @@ export async function seedDemoHa(baseUrl = DEFAULT_URL) {
     if (!start.ok || start.data?.step_id !== "init") fail(`options flow start failed for ${e.title}`, start);
     const input = {};
     for (const f of start.data.data_schema || []) if (f.default !== undefined) input[f.name] = f.default;
+    // Pin "refresh on card render" off rather than trusting the default: with it on, a card's own
+    // refresh could merge with a test's button press and skew the multi-watch timing check.
+    if ("refresh_on_card_render" in input) input.refresh_on_card_render = false;
     const done = await req("POST", `/api/config/config_entries/options/flow/${start.data.flow_id}`, { json: input });
     if (done.data?.type !== "create_entry") fail(`options flow submit failed for ${e.title}`, done);
     console.log(`✓ options set (watch selected): ${e.title}`);
