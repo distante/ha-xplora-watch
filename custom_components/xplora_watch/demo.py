@@ -123,8 +123,8 @@ _DEMO_IMEI: Final = "000000000000000"
 
 @dataclass(frozen=True)
 class _DemoWatch:
-    """One watch's own identity and status. A profile's primary watch is built from its own fields;
-    `_DemoProfile.extra_watches` adds more watches to the same account (the multi-watch persona)."""
+    """One watch's own identity and status: a profile's `primary` watch, or one of its
+    `extra_watches` (further watches on the same account, the multi-watch persona)."""
 
     wuid: str
     child_name: str
@@ -146,7 +146,7 @@ class _DemoWatch:
 
 @dataclass(frozen=True)
 class _DemoProfile:
-    """Everything a single demo account seeds: its user, its one watch, and its Guardian/Contact role.
+    """Everything a single demo account seeds: its user, its `primary` watch, and its Guardian/Contact role.
 
     ``guardian_type`` is what the coordinator derives ``is_admin`` from (``"FIRST"`` == the account is
     the watch's primary Guardian; anything else == a Contact, gated out of control actions, ADR 0001).
@@ -174,23 +174,14 @@ class _DemoProfile:
     distinct from ``online=False`` (Offline), which returns a no-response and keeps the last fix.
     ``extra_watches`` adds further watches to the SAME account (empty for every single-watch
     persona). The account-level fields (role, online, responds, safezone, voice, refresh_raises)
-    apply to every watch on it; the per-watch identity/status comes from each `_DemoWatch`.
+    apply to every watch on it; the per-watch identity/status comes from each `_DemoWatch` (`primary`
+    and `extra_watches`).
     """
 
     user_id: str
     user_name: str
-    wuid: str
-    child_name: str
+    primary: _DemoWatch
     guardian_type: str
-    lat: float
-    lng: float
-    poi: str
-    city: str
-    province: str
-    country: str
-    battery: int
-    steps: int
-    xcoin: int
     has_voice: bool
     online: bool = True
     responds: bool = True
@@ -200,38 +191,27 @@ class _DemoProfile:
 
     def watches(self) -> tuple[_DemoWatch, ...]:
         """Every watch on this account: the primary one first, then any `extra_watches`."""
-        primary = _DemoWatch(
-            wuid=self.wuid,
-            child_name=self.child_name,
-            lat=self.lat,
-            lng=self.lng,
-            poi=self.poi,
-            city=self.city,
-            province=self.province,
-            country=self.country,
-            battery=self.battery,
-            steps=self.steps,
-            xcoin=self.xcoin,
-        )
-        return (primary, *self.extra_watches)
+        return (self.primary, *self.extra_watches)
 
 
 _PROFILES: Final[dict[str, _DemoProfile]] = {
     DEMO_ACCOUNT_EMAIL: _DemoProfile(
         user_id=DEMO_USER_ID,
         user_name="Demo Parent",
-        wuid=DEMO_WUID,
-        child_name=DEMO_CHILD_NAME,
+        primary=_DemoWatch(
+            wuid=DEMO_WUID,
+            child_name=DEMO_CHILD_NAME,
+            lat=DEMO_LAT,
+            lng=DEMO_LNG,
+            poi=DEMO_POI,
+            city=DEMO_CITY,
+            province=DEMO_PROVINCE,
+            country=DEMO_COUNTRY,
+            battery=DEMO_BATTERY,
+            steps=DEMO_STEPS,
+            xcoin=DEMO_XCOIN,
+        ),
         guardian_type="FIRST",
-        lat=DEMO_LAT,
-        lng=DEMO_LNG,
-        poi=DEMO_POI,
-        city=DEMO_CITY,
-        province=DEMO_PROVINCE,
-        country=DEMO_COUNTRY,
-        battery=DEMO_BATTERY,
-        steps=DEMO_STEPS,
-        xcoin=DEMO_XCOIN,
         has_voice=True,
         # Patrick is inside the LEGOLAND safezone, so the safezone entities have live demo data.
         safe_zone_label="LEGOLAND",
@@ -239,57 +219,63 @@ _PROFILES: Final[dict[str, _DemoProfile]] = {
     DEMO_SECOND_PARENT_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_second_parent_account",
         user_name="Demo Second Parent",
-        wuid=DEMO_SECOND_PARENT_WUID,
-        child_name="Rosa",
+        primary=_DemoWatch(
+            wuid=DEMO_SECOND_PARENT_WUID,
+            child_name="Rosa",
+            # Europa-Park, Rust, Baden-Württemberg.
+            lat=48.2664,
+            lng=7.7220,
+            poi="Europa-Park",
+            city="Rust",
+            province="Baden-Württemberg",
+            country="Deutschland",
+            battery=64,
+            steps=5120,
+            xcoin=88,
+        ),
         guardian_type="FIRST",
-        # Europa-Park, Rust, Baden-Württemberg.
-        lat=48.2664,
-        lng=7.7220,
-        poi="Europa-Park",
-        city="Rust",
-        province="Baden-Württemberg",
-        country="Deutschland",
-        battery=64,
-        steps=5120,
-        xcoin=88,
         has_voice=False,
     ),
     DEMO_CONTACT_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_contact_account",
         user_name="Demo Contact",
-        wuid=DEMO_CONTACT_WUID,
-        child_name="Timmy",
+        primary=_DemoWatch(
+            wuid=DEMO_CONTACT_WUID,
+            child_name="Timmy",
+            # Miniatur Wunderland, Hamburg.
+            lat=53.5511,
+            lng=9.9937,
+            poi="Miniatur Wunderland",
+            city="Hamburg",
+            province="Hamburg",
+            country="Deutschland",
+            battery=41,
+            steps=1780,
+            xcoin=30,
+        ),
         # Not "FIRST" -> a Contact: control actions (reboot/shutdown/alarm CRUD) gate this watch out.
         guardian_type="SECOND",
-        # Miniatur Wunderland, Hamburg.
-        lat=53.5511,
-        lng=9.9937,
-        poi="Miniatur Wunderland",
-        city="Hamburg",
-        province="Hamburg",
-        country="Deutschland",
-        battery=41,
-        steps=1780,
-        xcoin=30,
         has_voice=False,
     ),
     DEMO_OFFLINE_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_offline_account",
         user_name="Demo Offline",
-        wuid=DEMO_OFFLINE_WUID,
-        child_name="Max",
+        primary=_DemoWatch(
+            wuid=DEMO_OFFLINE_WUID,
+            child_name="Max",
+            # Phantasialand, Brühl, North Rhine-Westphalia.
+            lat=50.7998,
+            lng=6.8794,
+            poi="Phantasialand",
+            city="Brühl",
+            province="Nordrhein-Westfalen",
+            country="Deutschland",
+            battery=12,
+            steps=640,
+            xcoin=15,
+        ),
         # A Guardian (so it is NOT gated) whose watch is offline -> control actions are refused.
         guardian_type="FIRST",
-        # Phantasialand, Brühl, North Rhine-Westphalia.
-        lat=50.7998,
-        lng=6.8794,
-        poi="Phantasialand",
-        city="Brühl",
-        province="Nordrhein-Westfalen",
-        country="Deutschland",
-        battery=12,
-        steps=640,
-        xcoin=15,
         has_voice=False,
         online=False,
         # An offline watch cannot accept a locate request either -> no-response, keeps the last fix.
@@ -298,40 +284,44 @@ _PROFILES: Final[dict[str, _DemoProfile]] = {
     DEMO_ERROR_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_error_account",
         user_name="Demo Error",
-        wuid=DEMO_ERROR_WUID,
-        child_name="Nora",
+        primary=_DemoWatch(
+            wuid=DEMO_ERROR_WUID,
+            child_name="Nora",
+            # Heide Park Resort, Soltau, Lower Saxony.
+            lat=53.0330,
+            lng=9.8720,
+            poi="Heide Park Resort",
+            city="Soltau",
+            province="Niedersachsen",
+            country="Deutschland",
+            battery=57,
+            steps=2960,
+            xcoin=45,
+        ),
         # A Guardian (so it drives locate tracking, like the primary) whose *forced* re-fix fails.
         guardian_type="FIRST",
-        # Heide Park Resort, Soltau, Lower Saxony.
-        lat=53.0330,
-        lng=9.8720,
-        poi="Heide Park Resort",
-        city="Soltau",
-        province="Niedersachsen",
-        country="Deutschland",
-        battery=57,
-        steps=2960,
-        xcoin=45,
         has_voice=False,
         refresh_raises=True,
     ),
     DEMO_STALE_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_stale_account",
         user_name="Demo Stale",
-        wuid=DEMO_STALE_WUID,
-        child_name="Lena",
+        primary=_DemoWatch(
+            wuid=DEMO_STALE_WUID,
+            child_name="Lena",
+            # Tripsdrill, Cleebronn, Baden-Württemberg.
+            lat=49.0397,
+            lng=9.0803,
+            poi="Erlebnispark Tripsdrill",
+            city="Cleebronn",
+            province="Baden-Württemberg",
+            country="Deutschland",
+            battery=83,
+            steps=4210,
+            xcoin=60,
+        ),
         # A Guardian whose watch is online (keeps its map pin) but did not respond to the locate.
         guardian_type="FIRST",
-        # Tripsdrill, Cleebronn, Baden-Württemberg.
-        lat=49.0397,
-        lng=9.0803,
-        poi="Erlebnispark Tripsdrill",
-        city="Cleebronn",
-        province="Baden-Württemberg",
-        country="Deutschland",
-        battery=83,
-        steps=4210,
-        xcoin=60,
         has_voice=False,
         # Online (so the pin is retained) but the locate request was not accepted this cycle ->
         # no-response, keeps an older fix. The map draws a real pin under "Watch didn't respond -
@@ -341,19 +331,21 @@ _PROFILES: Final[dict[str, _DemoProfile]] = {
     DEMO_MULTI_WATCH_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_siblings_account",
         user_name="Demo Siblings",
-        wuid=DEMO_SIBLING_A_WUID,
-        child_name="Ella",
+        primary=_DemoWatch(
+            wuid=DEMO_SIBLING_A_WUID,
+            child_name="Ella",
+            # Hansa-Park, Sierksdorf, Schleswig-Holstein.
+            lat=54.0756,
+            lng=10.7792,
+            poi="Hansa-Park",
+            city="Sierksdorf",
+            province="Schleswig-Holstein",
+            country="Deutschland",
+            battery=91,
+            steps=6150,
+            xcoin=72,
+        ),
         guardian_type="FIRST",
-        # Hansa-Park, Sierksdorf, Schleswig-Holstein.
-        lat=54.0756,
-        lng=10.7792,
-        poi="Hansa-Park",
-        city="Sierksdorf",
-        province="Schleswig-Holstein",
-        country="Deutschland",
-        battery=91,
-        steps=6150,
-        xcoin=72,
         has_voice=False,
         # Both watches answer the locate request, so a refresh waits for the fresh fix (the window
         # in which overlapping refreshes on one account must not mix watches).
@@ -427,6 +419,8 @@ class DemoPyXploraApi(PyXploraApi):
         # watch stopped responding so its shown age grows over the session (ADR 0007). A watch that
         # responds to the locate ignores this and re-fixes to `now` -- see `_fix_tm`.
         self._frozen_fix_tm = int(time.time()) - _DEMO_STALE_FIX_AGE_SECONDS
+        # The last fix time reported per watch, so a responding watch's fix never goes backwards.
+        self._last_fix_tm: dict[str, int] = {}
         super().__init__(**kwargs)
 
     def _watch(self, wuid: str | None) -> _DemoWatch:
@@ -435,7 +429,7 @@ class DemoPyXploraApi(PyXploraApi):
         The fallback keeps the single-watch personas exactly as before, when every method served the
         profile's one watch whatever wuid it was asked for.
         """
-        return self._watches.get(wuid or "", self._profile.watches()[0])
+        return self._watches.get(wuid or "", self._profile.primary)
 
     async def init(self, *args: Any, **kwargs: Any) -> None:
         """Seed this account's demo child (or children) instead of logging in."""
@@ -508,7 +502,7 @@ class DemoPyXploraApi(PyXploraApi):
                     "step": w.steps,
                     "distance": -1,
                     # Fresh for a reachable watch, frozen-stale for an offline one (ADR 0007).
-                    "tm": self._fix_tm(),
+                    "tm": self._fix_tm(w.wuid),
                 },
                 "stepsInfo": {"todaysSteps": w.steps},
             }
@@ -593,7 +587,7 @@ class DemoPyXploraApi(PyXploraApi):
         """No avatar for the demo child, as requested."""
         return ""
 
-    def _fix_tm(self) -> int:
+    def _fix_tm(self, wuid: str, *, fresh: bool = False) -> int:
         """The epoch-seconds `tm` of the fix this watch reports.
 
         Poll outcome and fix freshness are independent (ADR 0007). A watch that accepts the locate
@@ -602,7 +596,18 @@ class DemoPyXploraApi(PyXploraApi):
         from N ago" age grows over the session instead of fabricating a fresh "just now". This is
         independent of `online`: an online-but-unresponsive watch keeps its pin *and* reads stale.
         """
-        return int(time.time()) if self._profile.responds else self._frozen_fix_tm
+        if not self._profile.responds:
+            return self._frozen_fix_tm
+        # Never older than a fix already reported for this watch, and a fix read after a locate
+        # (`fresh`) is always newer than any before it -- even inside the same second -- the way a
+        # real watch's new fix is. Otherwise a refresh could see "no newer fix yet" and wait for the
+        # second, 5s locate poll, which the browser test's timing does not allow for.
+        last = self._last_fix_tm.get(wuid)
+        tm = int(time.time())
+        if last is not None:
+            tm = max(tm, last + 1 if fresh else last)
+        self._last_fix_tm[wuid] = tm
+        return tm
 
     async def askWatchLocate(self, wuid: str) -> bool:
         """Whether the watch accepted the locate request (accepted -> a fresh fix follows).
@@ -632,7 +637,7 @@ class DemoPyXploraApi(PyXploraApi):
         """
         profile = self._profile
         w = self._watch(wuid)
-        fix_tm = self._fix_tm()
+        fix_tm = self._fix_tm(w.wuid, fresh=True)
         watch_last_location = {
             "tm": fix_tm,
             "lat": w.lat,
@@ -674,8 +679,9 @@ class DemoPyXploraApi(PyXploraApi):
         """
         profile = self._profile
         w = self._watch(wuid)
-        # An extra watch on a multi-watch account gets its own msgIds, so ids stay unique per account.
-        suffix = "" if w.wuid == profile.wuid else f"-{w.wuid[-1]}"
+        # An extra watch on a multi-watch account gets its own msgIds (suffixed with its whole wuid,
+        # which is unique), so ids stay unique per account. The primary watch keeps the plain ids.
+        suffix = "" if w.wuid == profile.primary.wuid else f"-{w.wuid}"
         now = int(time.time())
         child = User(id=w.wuid, userId=w.wuid, name=w.child_name)
         parent = User(id=profile.user_id, userId=profile.user_id, name=profile.user_name)
@@ -725,12 +731,13 @@ class DemoPyXploraApi(PyXploraApi):
         """
         profile = self._profile
         now = int(time.time())
-        watch = User(id=profile.wuid, userId=profile.wuid, name=profile.child_name)
+        primary = profile.primary
+        watch = User(id=primary.wuid, userId=primary.wuid, name=primary.child_name)
         guardian = User(id=profile.user_id, userId=profile.user_id, name=profile.user_name)
 
         def _entry(suffix: str, type_: ChatType, create: int, data: Data) -> SimpleChat:
             return SimpleChat(
-                id=f"demo-notif-{profile.wuid}-{suffix}",
+                id=f"demo-notif-{primary.wuid}-{suffix}",
                 msgId=f"demo-notif-{suffix}",
                 readFlag=1,
                 sender=watch,
@@ -754,8 +761,8 @@ class DemoPyXploraApi(PyXploraApi):
                     call_mode_detail=50,
                 ),
             ),
-            _entry("sos", ChatType.SOS, now - 1800, Data(lat=profile.lat, lng=profile.lng, battery=profile.battery)),
-            _entry("power", ChatType.POWER_ON, now - 3600, Data(lat=profile.lat, lng=profile.lng, battery=profile.battery)),
+            _entry("sos", ChatType.SOS, now - 1800, Data(lat=primary.lat, lng=primary.lng, battery=primary.battery)),
+            _entry("power", ChatType.POWER_ON, now - 3600, Data(lat=primary.lat, lng=primary.lng, battery=primary.battery)),
             _entry("lowpower", ChatType.LOW_POWER, now - 7200, Data(battery=15)),
         ]
 

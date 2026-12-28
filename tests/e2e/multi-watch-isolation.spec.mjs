@@ -48,10 +48,12 @@ test.afterAll(async () => {
 
 // The two sibling watches, each as { name, ids: { role: entity_id } }, grouped by the entity's
 // device (hass.entities[eid].device_id) and keyed by the integration's `xplora_role` attribute
-// (ADR 0005) -- never parsed out of the entity_id.
+// (ADR 0005) -- never parsed out of the entity_id. Empty until the frontend has loaded HA's states,
+// entity and device registries.
 async function siblingWatches() {
   return page.evaluate((alias) => {
-    const hass = document.querySelector("home-assistant").hass;
+    const hass = document.querySelector("home-assistant")?.hass;
+    if (!hass?.states || !hass.entities || !hass.devices) return [];
     const watches = {};
     for (const [eid, st] of Object.entries(hass.states)) {
       const role = st.attributes?.xplora_role;
@@ -72,8 +74,12 @@ test("Siblings view shows an overview card and a map card for each watch", async
 });
 
 test("two watches refreshed together never show each other's values", async () => {
+  // Wait for both watches: run alone (or retried), nothing earlier has waited for the frontend to
+  // load HA's registries, so reading them right after the page attaches could find nothing yet.
+  await expect
+    .poll(async () => (await siblingWatches()).length, { message: `expected two "(${ALIAS})" watches` })
+    .toBe(2);
   const [a, b] = await siblingWatches();
-  expect(a && b, `expected two "(${ALIAS})" watches`).toBeTruthy();
   const roles = [...new Set([...FIELDS.map(([, role]) => role), "last_update", "button:update"])];
   for (const w of [a, b]) for (const role of roles)
     expect(w.ids[role], `${w.name} has no "${role}" entity`).toBeTruthy();

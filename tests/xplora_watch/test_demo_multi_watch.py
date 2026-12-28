@@ -9,8 +9,9 @@ two watches, so a mix-up can't hide behind identical numbers.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.const import CONF_EMAIL, CONF_LANGUAGE, CONF_PASSWORD, CONF_SCAN_INTERVAL
@@ -18,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.xplora_watch import demo
 from custom_components.xplora_watch.const import (
     CONF_HOME_SAFEZONE,
     CONF_MAPS,
@@ -69,6 +71,26 @@ async def _controller(email: str = EMAIL, ids: list[str] | None = None) -> DemoP
     await controller.init()
     await controller.setDevices(ids)
     return controller
+
+
+async def test_each_watch_on_an_account_gets_its_own_chat_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chat message ids stay unique across every watch on one account, whatever the watch ids are.
+
+    A third watch whose id ends in the same digit as Finn's (8 and 18) must not reuse Finn's ids,
+    or the message card would treat their messages as the same ones.
+    """
+    profile = demo._PROFILES[EMAIL]
+    finn = profile.extra_watches[0]
+    third = dataclasses.replace(finn, wuid="00000000-0000-0000-0000-000000000018", child_name="Third")
+    monkeypatch.setitem(demo._PROFILES, EMAIL, dataclasses.replace(profile, extra_watches=(finn, third)))
+    controller = await _controller()
+
+    ids: dict[str, set[str]] = {}
+    for wuid in (A, B, third.wuid):
+        chats = await controller.getWatchChatsRaw(wuid)
+        ids[wuid] = {chat["msgId"] for chat in chats["list"]}
+    for one, other in ((A, B), (A, third.wuid), (B, third.wuid)):
+        assert not ids[one] & ids[other], f"watches ...{one[-2:]} and ...{other[-2:]} share chat ids {ids[one] & ids[other]}"
 
 
 def _shown(device: dict) -> dict[str, Any]:
@@ -214,3 +236,31 @@ async def test_overlapping_refreshes_on_the_multi_watch_account_keep_each_watch_
         entry = data[wuid]
         got = _shown_in_entry(entry)
         assert got == expected[wuid], f"watch {wuid[-1]} got {got}, expected its own {expected[wuid]}"
+
+
+async def test_a_responding_demo_watch_reports_its_fresh_fix_on_the_first_read(hass: HomeAssistant) -> None:
+    """A demo watch that accepts the locate must report a newer fix on the very first read after it.
+
+    The browser test times each refresh as "one 1s locate poll", so it relies on this. If the fix
+    read after the locate could carry the same second as the `deviceList` read before it (the clock
+    not having ticked over yet), the coordinator would see no newer fix and wait for the second,
+    5s poll -- and the browser test would flake.
+    """
+    coordinator = await _set_up(hass)
+    controller = coordinator.controller
+    reads: list[str] = []
+    load = controller.loadWatchLocation
+
+    async def counting_load(wuid: str = "", with_ask: bool = True) -> dict[str, Any]:
+        reads.append(wuid)
+        return await load(wuid, with_ask=with_ask)
+
+    frozen_clock = MagicMock(time=MagicMock(return_value=1_700_000_000.0))
+    with (
+        patch.object(demo, "time", frozen_clock),  # the whole refresh lands inside one second
+        patch("custom_components.xplora_watch.coordinator.LOCATE_POLL_DELAYS", (0, 0)),
+        patch.object(controller, "loadWatchLocation", counting_load),
+    ):
+        await coordinator.async_update_xplora_data([A])
+
+    assert reads == [A], f"the coordinator read the fix {len(reads)} times: the first read after the locate was not newer"
