@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
-from typing import Any, TypeVar
+from typing import Any, TypedDict, TypeVar
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -83,6 +83,53 @@ from .pyxplora_api.status import LocationType, WatchOnlineStatus
 
 # Return type of a controller-call factory routed through `_with_recovery`.
 _T = TypeVar("_T")
+
+
+class _StatusValues(TypedDict):
+    """A watch's live status, read from its `deviceList` entry (overlaid with the fresh fix)."""
+
+    unread_msg: int
+    battery: int
+    is_charging: bool
+    is_safezone: bool
+    safe_zone_label: str
+    is_online: bool
+
+
+class _LocationValues(TypedDict):
+    """A watch's position, from `get_location`."""
+
+    lat: float | None
+    lng: float | None
+    poi: str | None
+    location_accuracy: Any
+    locate_type: Any
+    last_track_time: str | None
+
+
+class _FunctionValues(TypedDict):
+    """A watch's identity, alarms, silent times, steps and XCoins, from `get_watch_functions`."""
+
+    alarm: list[Any]
+    silent: list[Any]
+    imei: str
+    watch_id: str
+    os_version: str
+    model: str
+    entity_picture: str
+    step_day: int | None
+    xcoin: int
+
+
+class _WatchValues(_StatusValues, _LocationValues, _FunctionValues):
+    """Everything one watch's refresh gathers before `get_data` shapes it into `coordinator.data`.
+
+    Typed so a misspelled key fails the type check instead of only failing at runtime.
+    """
+
+    location_name: str | None
+    licence: str | None
+
 
 # Which entities consume each optional per-watch data set, as (platform, unique_id-marker) pairs.
 # The coordinator skips fetching a data set whose consuming entities are all disabled (see
@@ -815,7 +862,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         # "Unexpected error" traceback. Order matters: `XploraConnectionError`/`LoginError`
         # subclass `Error`, so they must precede the generic `Error` clause.
         try:
-            fetched = await self._with_recovery(lambda: self._init_and_fetch(targets, force_functions))
+            await self._with_recovery(lambda: self._init_and_fetch(targets, force_functions))
         except RateLimitError as err:
             # Never retry a 429 ourselves -- that's the whole point of RateLimitError bypassing the
             # per-field retry loops; a re-auth inside a rate-limit window worsens a ban.
@@ -829,13 +876,9 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             # Recovery was attempted and could not help (refused refresh + failed re-login, an
             # unknown/empty refresh outcome surfaced as AuthError, or a generic client error).
             raise UpdateFailed(f"Xplora auth failed: {err}") from err
-        # Merge ONLY the watches this fetch refreshed into the CURRENT data. Never write back a copy
-        # of `self.data` taken before the awaits above: an overlapping refresh for another watch may
-        # have finished in the meantime, and restoring the old copy would undo its update.
-        if not self.data:
-            self.data = fetched
-        else:
-            self.data.update(fetched)
+        # `data_loop` already stored each watch into `self.data` the moment it was fetched (see
+        # `_store_watch`), so there is nothing left to merge here -- merging the returned data again would
+        # put back this refresh's older copy of a watch over a newer overlapping update.
         # Fold the account-wide notification feed into the plain periodic poll only (not on-demand
         # or per-watch refreshes), so it adds no extra requests beyond the ban-defense cadence.
         if targets is None and not force_functions:
@@ -998,7 +1041,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
 
             # Battery/charging/location/unread-count come from the `deviceList` call
             # `setDevices()` already made (see ISSUE-12), overlaid with the fresh fix above.
-            values: dict[str, Any] = {
+            status: _StatusValues = {
                 "unread_msg": device.get("unreadChatMessageCount", -1),
                 "battery": device.get("watch_battery", -1),
                 "is_charging": device.get("watch_charging", False),
@@ -1012,9 +1055,15 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
                 "safe_zone_label": device.get(ATTR_SAFEZONE_LABEL) or "",
                 "is_online": device.get("getWatchOnlineStatus", WatchOnlineStatus.UNKNOWN.value) == WatchOnlineStatus.ONLINE.value,
             }
-            values.update(self.get_location(device))
-            values.update(self.get_watch_functions(wuid, device))
-            values["location_name"], values["licence"] = await self.get_map(wuid, values["lat"], values["lng"], values["poi"])
+            location = self.get_location(device)
+            location_name, licence = await self.get_map(wuid, location["lat"], location["lng"], location["poi"])
+            values: _WatchValues = {
+                **status,
+                **location,
+                **self.get_watch_functions(wuid, device),
+                "location_name": location_name,
+                "licence": licence,
+            }
             if include_history:
                 await self._fetch_loc_history(wuid)
             watch_data = self.get_data(wuid, chats, values)
@@ -1044,8 +1093,23 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
                 self.is_admin.get(wuid, False),
             )
             data.update(watch_data)
+            self._store_watch(watch_data)
             self._log_watch_values(wuid, watch_data[wuid])
         return data
+
+    def _store_watch(self, watch_data: dict[str, Any]) -> None:
+        """Store one freshly fetched watch into the CURRENT `coordinator.data`, right away.
+
+        Stored per watch as it finishes, not once the whole refresh is done: a poll fetches its
+        watches one after another, so holding watch A until watch B is done would let the poll put
+        back its older A over an Update for A that finished in between, and would throw A away if
+        B's fetch then failed. Never write back a copy of `self.data` taken before a network wait
+        either: that would undo another watch's overlapping update. Publishing to entities is left
+        to the caller, once the whole refresh has succeeded.
+        """
+        if self.data is None:
+            self.data = {}
+        self.data.update(watch_data)
 
     async def _refresh_watch_fix(self, wuid: str, device: dict[str, Any]) -> bool:
         """Force a fresh location fix and overlay it onto this watch's `device` status dict (in place).
@@ -1219,7 +1283,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             chat_count,
         )
 
-    def get_watch_functions(self, wuid: str, device: dict[str, Any]) -> dict[str, Any]:
+    def get_watch_functions(self, wuid: str, device: dict[str, Any]) -> _FunctionValues:
         """Return the watch's alarms, silent times, identity and activity values.
 
         Reads the already-fetched `device` dict (populated by `PyXploraApi._setDevice`) rather
@@ -1240,7 +1304,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             "xcoin": device.get("getWatchUserXCoins", 0),
         }
 
-    def get_location(self, device: dict[str, Any]) -> dict[str, Any]:
+    def get_location(self, device: dict[str, Any]) -> _LocationValues:
         """Return the watch's location values from its `device` status dict.
 
         Sourced entirely from `device` (the `deviceList` status subset `setDevices()` already
@@ -1578,7 +1642,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         recent = [p for p in full if p[ATTR_HISTORY_TM] >= cutoff]
         return recent[-LOC_HISTORY_ATTR_MAX_POINTS:], len(full)
 
-    def get_data(self, wuid: str, chats: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+    def get_data(self, wuid: str, chats: dict[str, Any], values: _WatchValues) -> dict[str, Any]:
         """Build the `coordinator.data` entry for `wuid` from the values `data_loop` gathered."""
         history_points, history_total = self._bounded_history(wuid)
         battery = values["battery"]

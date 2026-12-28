@@ -18,7 +18,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+from homeassistant.helpers.update_coordinator import UpdateFailed
+
+from custom_components.xplora_watch.const import CONF_WATCHES
 from custom_components.xplora_watch.coordinator import XploraDataUpdateCoordinator
+from custom_components.xplora_watch.pyxplora_api.exception_classes import ConnectionError as XploraConnectionError
 
 WUID_A = "watch-id-aaaaaaaaaaaaaaaaaaaaaa"
 WUID_B = "watch-id-bbbbbbbbbbbbbbbbbbbbbb"
@@ -232,14 +237,86 @@ _PER_WATCH_FIELDS = (
     "location_name", "licence", "lat", "lng", "poi", "location_accuracy", "locate_type", "last_track_time",
     "unread_msg", "battery", "is_charging", "is_safezone", "safe_zone_label", "is_online", "device",
     "alarm", "silent", "imei", "watch_id", "os_version", "model", "entity_picture",
+    "_step_day", "_xcoin", "step_day", "xcoin",
 )  # fmt: skip
 
 
-def test_the_coordinator_has_no_per_watch_fields(coordinator: XploraDataUpdateCoordinator) -> None:
-    """Nothing may read a per-watch value off the coordinator: it would be one watch's, or a default.
+async def test_the_coordinator_has_no_per_watch_fields(coordinator: XploraDataUpdateCoordinator) -> None:
+    """Nothing may keep or read a per-watch value on the coordinator: it would be one watch's, or a default.
 
-    A leftover class default (e.g. `os_version = "n/a"`) would make such a read quietly return a
-    made-up value instead of failing, so the fields must not exist at all.
+    Checked before AND after a real two-watch refresh: a leftover class default (e.g.
+    `os_version = "n/a"`) would make a read quietly return a made-up value, and a field set during
+    the refresh (e.g. `self._xcoin = ...`) would be shared by every watch.
     """
-    leftovers = [name for name in _PER_WATCH_FIELDS if hasattr(coordinator, name)]
+    coord = coordinator
+    leftovers = [name for name in _PER_WATCH_FIELDS if hasattr(coord, name)]
     assert leftovers == [], f"the coordinator still has per-watch fields: {leftovers}"
+
+    _wire_fake_controller(coord, asyncio.Event(), asyncio.Event(), park="nobody")
+    await coord.data_loop([WUID_A, WUID_B], 10, False, include_chats=False)
+
+    leftovers = [name for name in _PER_WATCH_FIELDS if hasattr(coord, name)]
+    assert leftovers == [], f"a refresh left per-watch fields on the coordinator: {leftovers}"
+
+
+async def test_a_poll_does_not_put_back_an_older_watch_over_a_newer_update(coordinator: XploraDataUpdateCoordinator) -> None:
+    """An Update for watch A that finishes while a poll is still fetching watch B must survive the poll.
+
+    A poll fetches its watches one after another. If it held watch A's result until watch B was done
+    too, an Update for A finishing in between would be overwritten by the poll's older copy of A:
+    old values back, and A's last-update time going backwards. So each watch is stored as soon as
+    it is fetched.
+    """
+    coord = coordinator
+    b_paused, release_b = asyncio.Event(), asyncio.Event()
+    _wire_fake_controller(coord, b_paused, release_b, park=WUID_B)
+    devices = {wuid: coord.controller.getDevice(wuid) for wuid in DEVICES}
+
+    async def set_devices(wuids: list[str] | None = None, functions: Any = None) -> list[str]:
+        return list(wuids or [WUID_A, WUID_B])
+
+    coord.controller.setDevices = set_devices  # type: ignore[method-assign]
+    coord.hass.config_entries.async_update_entry(coord._entry, options={**coord._entry.options, CONF_WATCHES: [WUID_A, WUID_B]})
+    coord.data = {WUID_A: {"step_day": 1}, WUID_B: {"step_day": 2}}
+
+    poll = asyncio.create_task(coord.async_update_xplora_data())  # fetches A, then waits inside B
+    await asyncio.wait_for(b_paused.wait(), timeout=2)
+    devices[WUID_A]["getWatchUserSteps"] = {"day": 9999}  # A walked on since the poll read it
+    await coord.async_update_xplora_data([WUID_A])
+    assert coord.data[WUID_A]["step_day"] == 9999
+    release_b.set()
+    await poll
+
+    assert coord.data[WUID_A]["step_day"] == 9999, "the poll finished last and put back its older copy of watch A"
+    assert coord.data[WUID_B]["step_day"] == DEVICES[WUID_B]["getWatchUserSteps"]["day"]
+
+
+async def test_a_poll_failing_on_one_watch_keeps_the_watches_it_already_fetched(coordinator: XploraDataUpdateCoordinator) -> None:
+    """Watch B's fetch failing must not throw away watch A's fresh result from the same poll.
+
+    The poll still fails as a whole (entities go unavailable, nothing is published), but A's values
+    are kept, so the next successful refresh shows A as fetched rather than as it was before.
+    """
+    coord = coordinator
+    _wire_fake_controller(coord, asyncio.Event(), asyncio.Event(), park="nobody")
+
+    async def ask_watch_locate(wuid: str) -> bool:
+        if wuid == WUID_B:
+            raise XploraConnectionError("watch B timed out")
+        return False
+
+    async def set_devices(wuids: list[str] | None = None, functions: Any = None) -> list[str]:
+        return list(wuids or [WUID_A, WUID_B])
+
+    coord.controller.askWatchLocate = ask_watch_locate  # type: ignore[method-assign]
+    coord.controller.setDevices = set_devices  # type: ignore[method-assign]
+    coord.hass.config_entries.async_update_entry(coord._entry, options={**coord._entry.options, CONF_WATCHES: [WUID_A, WUID_B]})
+    coord.data = {WUID_A: {"step_day": 1}, WUID_B: {"step_day": 2}}
+
+    with pytest.raises(UpdateFailed):
+        await coord.async_update_xplora_data()
+
+    assert coord.data[WUID_A]["step_day"] == DEVICES[WUID_A]["getWatchUserSteps"]["day"], (
+        "watch B's failure threw away watch A's fresh result"
+    )
+    assert coord.data[WUID_B] == {"step_day": 2}
