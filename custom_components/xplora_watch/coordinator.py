@@ -113,34 +113,12 @@ STORAGE_VERSION = 1
 class XploraDataUpdateCoordinator(DataUpdateCoordinator):
     """Create XploraDataUpdateCoordinator that manages data updates."""
 
-    location_name: str | None = None
-    licence: str | None = None
+    # Account-level state only. Per-watch values never live here: each refresh keeps them local
+    # (see `data_loop`), so overlapping refreshes can't mix watches.
     controller: PyXploraApi
-    lat: float | None = None
-    lng: float | None = None
-    poi: str | None = None
-    location_accuracy: int = -1
-    locate_type: str = LocationType.UNKNOWN.value
-    last_track_time: str | None = None
-    unread_msg: int = -1
-    battery: int = -1
-    is_charging: bool = False
-    is_safezone: bool = False
-    safe_zone_label: str = ""
-    is_online: bool = False
-    device: dict[str, Any] = {}
     username: str
     user_id: str
     is_admin: dict[str, bool] = {}
-    alarm: list = []
-    silent: list = []
-    imei: str = ""
-    watch_id: str | None = None
-    os_version: str = "n/a"
-    model: str = "GPS-Watch"
-    entity_picture: str = ""
-    _step_day: dict
-    _xcoin: int
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialize Xplora® data updater."""

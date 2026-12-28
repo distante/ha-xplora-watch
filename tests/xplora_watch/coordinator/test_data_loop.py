@@ -50,7 +50,7 @@ async def test_data_loop_overlays_fresh_fix_over_stale_device_list(coordinator: 
 
 
 async def test_data_loop_inverts_is_in_safe_zone(coordinator: XploraDataUpdateCoordinator, graphql_operations) -> None:
-    """isInSafeZone=True on the location flips coordinator.is_safezone to False.
+    """isInSafeZone=True on the location flips the watch's is_safezone value to False.
 
     The refresh overlays a fresh `WatchLastLocate` fix onto the `deviceList` status (see
     `_refresh_watch_fix`), so `isInSafeZone` is now sourced from the fresh fix -- set it on both

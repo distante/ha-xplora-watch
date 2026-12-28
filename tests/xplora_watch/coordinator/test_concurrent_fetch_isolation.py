@@ -223,3 +223,22 @@ async def test_a_refresh_finishing_last_does_not_undo_another_watchs_update(coor
         "watch B's refresh finished last and put back its stale copy of watch A"
     )
     assert coord.data[WUID_B]["step_day"] == DEVICES[WUID_B]["getWatchUserSteps"]["day"]
+
+
+# Per-watch values the coordinator used to keep as its own fields before every refresh kept them
+# local. Each one shared between watches is exactly how one watch came to show another's values.
+_PER_WATCH_FIELDS = (
+    "location_name", "licence", "lat", "lng", "poi", "location_accuracy", "locate_type", "last_track_time",
+    "unread_msg", "battery", "is_charging", "is_safezone", "safe_zone_label", "is_online", "device",
+    "alarm", "silent", "imei", "watch_id", "os_version", "model", "entity_picture", "_step_day", "_xcoin",
+)  # fmt: skip
+
+
+def test_the_coordinator_has_no_per_watch_fields(coordinator: XploraDataUpdateCoordinator) -> None:
+    """Nothing may read a per-watch value off the coordinator: it would be one watch's, or a default.
+
+    A leftover class default (e.g. `os_version = "n/a"`) would make such a read quietly return a
+    made-up value instead of failing, so the fields must not exist at all.
+    """
+    leftovers = [name for name in _PER_WATCH_FIELDS if hasattr(coordinator, name)]
+    assert leftovers == [], f"the coordinator still has per-watch fields: {leftovers}"
