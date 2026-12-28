@@ -2957,18 +2957,18 @@ class XploraWatchMapCard extends HTMLElement {
   }
 
   connectedCallback() {
-    // A detach cancelled an in-flight map build: start it again now, or the card stays on "Loading
-    // map…" (a hass push only re-renders when the data changed). HA's masonry view detaches and
-    // re-attaches cards when it moves them between columns.
+    // A detach cancelled a map build (or one had failed): start it again now, or the card stays on
+    // "Loading map…" (a hass push only re-renders when the data changed). HA's masonry view detaches
+    // and re-attaches cards when it moves them between columns.
     if (this._rebuildOnConnect && this._built && this._hass) {
       this._rebuildOnConnect = false;
-      this._sig = "";
       this._render();
     }
   }
 
   disconnectedCallback() {
-    // Remember a build that was still running, so a re-attach can restart it (connectedCallback).
+    // Remember a map that never mounted (still building, or failed), so a re-attach can build it
+    // again (connectedCallback).
     if (this._mapKey && !this._mapEl) this._rebuildOnConnect = true;
     this._resetMap(); // bump _mapGen so an in-flight map build can't mount into a detached shadow root
     this._popup.close();

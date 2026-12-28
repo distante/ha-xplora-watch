@@ -128,8 +128,7 @@ test("two watches refreshed together never show each other's values", async () =
     return window.__xwStates;
   });
 
-  // The recording really caught both refreshes: an entity that published nothing would pass the
-  // check below without proving anything.
+  // The recording was live during both refreshes (it caught each watch's last-update write).
   for (const w of [a, b])
     expect(recorded.some((s) => s.entity_id === w.ids.last_update), `the recording caught nothing from ${w.name}'s refresh`).toBe(true);
 

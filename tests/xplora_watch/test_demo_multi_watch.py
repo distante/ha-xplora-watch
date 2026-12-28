@@ -153,7 +153,8 @@ async def test_single_watch_accounts_are_unchanged(email: str, wuid: str) -> Non
     assert await controller.setDevices(["some-unknown-watch"]) == [wuid]
     # The per-watch demo values the multi-watch account varies keep their single-watch defaults.
     shown = _shown(controller.getDevice(wuid))
-    assert (shown["unread"], shown["os_version"], shown["alarms"], shown["silents"]) == (1, "1.0.0-demo", 2, 2)
+    varied = {name: shown[name] for name in ("unread", "os_version", "alarms", "silents")}
+    assert varied == {"unread": 1, "os_version": "1.0.0-demo", "alarms": 2, "silents": 2}
 
 
 def _entry(hass: HomeAssistant) -> MockConfigEntry:

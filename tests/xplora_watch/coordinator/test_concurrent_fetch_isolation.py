@@ -228,7 +228,6 @@ async def test_a_refresh_finishing_last_does_not_undo_another_watchs_update(coor
 
 # Per-watch values the coordinator used to keep as its own fields before every refresh kept them
 # local. Each one shared between watches is exactly how one watch came to show another's values.
-# (`_step_day` / `_xcoin` were only type annotations, never real attributes, so they are not listed.)
 _PER_WATCH_FIELDS = (
     "location_name", "licence", "lat", "lng", "poi", "location_accuracy", "locate_type", "last_track_time",
     "unread_msg", "battery", "is_charging", "is_safezone", "safe_zone_label", "is_online", "device",
