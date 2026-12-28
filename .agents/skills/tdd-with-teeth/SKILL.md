@@ -81,6 +81,8 @@ D="$(git rev-parse --git-dir)/before-break"; mv -f "$D/<file>" <file> && echo "r
 - If the file is new in your change, it is not in `<base>`: B2 fails and leaves the file empty.
   Your backup is safe; break it by hand instead.
 - If B3 does not print "restored ok", stop and fix it before you go on.
+- If other agents share this worktree, don't break files here: they would run their tests against
+  your broken code. Work in your own worktree.
 - This works for every kind of file: committed, staged, new, or never added to git. It does not
   touch what you have staged.
 
