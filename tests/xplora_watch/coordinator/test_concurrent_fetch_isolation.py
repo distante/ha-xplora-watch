@@ -320,3 +320,23 @@ async def test_a_poll_failing_on_one_watch_keeps_the_watches_it_already_fetched(
         "watch B's failure threw away watch A's fresh result"
     )
     assert coord.data[WUID_B] == {"step_day": 2}
+
+
+async def test_a_refresh_of_an_account_with_no_watches_leaves_empty_data_not_none(coordinator: XploraDataUpdateCoordinator) -> None:
+    """An account with no watches gets an empty `coordinator.data`, never `None`.
+
+    Readers of `coordinator.data` expect a dict; `None` would only surface as a crash in whichever
+    reader forgets its `or {}`.
+    """
+    coord = coordinator
+
+    async def set_devices(wuids: list[str] | None = None, functions: Any = None) -> list[str]:
+        return []
+
+    coord.controller.setDevices = set_devices  # type: ignore[method-assign]
+    coord.hass.config_entries.async_update_entry(coord._entry, options={**coord._entry.options, CONF_WATCHES: []})
+    coord.data = None  # type: ignore[assignment]
+
+    await coord.async_update_xplora_data()
+
+    assert coord.data == {}, f"an account with no watches left coordinator.data as {coord.data!r}"

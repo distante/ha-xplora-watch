@@ -1013,6 +1013,10 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         the sensor shows is always read from that store, so a skipped fetch just carries it forward).
         """
         data = {}
+        # Each watch is stored into `self.data` as it finishes (`_store_watch`); start from an empty
+        # dict, never `None`, so an account with no watches still ends up with `{}`.
+        if self.data is None:
+            self.data = {}
         for wuid in wuids:
             self._log.debug("Fetch data from Xplora: %s", wuid[25:])
             # Every per-watch value below is a LOCAL of this iteration, never a coordinator
@@ -1107,8 +1111,6 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         either: that would undo another watch's overlapping update. Publishing to entities is left
         to the caller, once the whole refresh has succeeded.
         """
-        if self.data is None:
-            self.data = {}
         self.data.update(watch_data)
 
     async def _refresh_watch_fix(self, wuid: str, device: dict[str, Any]) -> bool:
