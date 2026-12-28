@@ -22,6 +22,9 @@ const ALIAS = personaByRole("siblings").alias;
 const FIELDS = [
   ["steps", "step_day", (s) => s.state],
   ["xcoin", "xcoin", (s) => s.state],
+  ["unread count", "message", (s) => s.state],
+  ["alarms", "alarms", (s) => s.state],
+  ["silent times", "silents", (s) => s.state],
   ["imei", "tracker", (s) => s.attributes.imei],
   ["address", "tracker", (s) => s.attributes.address],
   ["poi", "tracker", (s) => s.attributes.poi],
@@ -71,7 +74,8 @@ test("Siblings view shows an overview card and a map card for each watch", async
 test("two watches refreshed together never show each other's values", async () => {
   const [a, b] = await siblingWatches();
   expect(a && b, `expected two "(${ALIAS})" watches`).toBeTruthy();
-  for (const w of [a, b]) for (const role of ["step_day", "xcoin", "tracker", "last_update", "button:update"])
+  const roles = [...new Set([...FIELDS.map(([, role]) => role), "last_update", "button:update"])];
+  for (const w of [a, b]) for (const role of roles)
     expect(w.ids[role], `${w.name} has no "${role}" entity`).toBeTruthy();
 
   // Starting values, read straight from HA's state machine.
@@ -83,9 +87,16 @@ test("two watches refreshed together never show each other's values", async () =
   const [startA, startB] = [startOf(0), startOf(1)];
   // The test only means something if the two watches differ on every field.
   for (const [label] of FIELDS) {
-    expect(startA[label], `${a.name} has no ${label}`).toBeTruthy();
+    for (const [w, v] of [[a, startA[label]], [b, startB[label]]])
+      expect(v && v !== "unknown" && v !== "unavailable", `${w.name} has no ${label} (${v})`).toBeTruthy();
     expect(startA[label], `${a.name} and ${b.name} share the same ${label}`).not.toEqual(startB[label]);
   }
+  // Firmware is shown on the device page, not in a state, so it is only compared here.
+  const firmware = await page.evaluate((ids) => {
+    const hass = document.querySelector("home-assistant").hass;
+    return ids.map((eid) => hass.devices[hass.entities[eid].device_id].sw_version);
+  }, [a.ids.tracker, b.ids.tracker]);
+  expect(firmware[0], `${a.name} and ${b.name} show the same firmware`).not.toEqual(firmware[1]);
 
   // Record every state HA publishes from now on, over the frontend's own authenticated connection.
   await page.evaluate(async () => {
@@ -97,10 +108,17 @@ test("two watches refreshed together never show each other's values", async () =
     }, "state_changed");
   });
 
-  // Press both Update buttons at the same moment. Each call returns once its refresh is done.
-  await page.evaluate(async (ids) => {
+  // Press both Update buttons at the same moment. Each call returns once its refresh is done; keep
+  // how long each took.
+  const pressMs = await page.evaluate(async (ids) => {
     const hass = document.querySelector("home-assistant").hass;
-    await Promise.all(ids.map((entity_id) => hass.callService("button", "press", {}, { entity_id })));
+    return Promise.all(
+      ids.map(async (entity_id) => {
+        const t0 = performance.now();
+        await hass.callService("button", "press", {}, { entity_id });
+        return performance.now() - t0;
+      }),
+    );
   }, [a.ids["button:update"], b.ids["button:update"]]);
 
   // Both presses have returned, so both refreshes are done; keep listening briefly for late writes.
@@ -110,16 +128,19 @@ test("two watches refreshed together never show each other's values", async () =
     return window.__xwStates;
   });
 
-  // No published state of one watch ever carried the other watch's value.
+  // No published state of one watch ever carried the other watch's value. Collect every one, so a
+  // failure names all the mixed-up fields, not just the first.
+  const foreign = [];
   for (const [label, role, read] of FIELDS) {
     for (const [own, other, otherStart] of [[a, b, startB], [b, a, startA]]) {
       const shown = recorded.filter((s) => s.entity_id === own.ids[role]).map(read);
-      expect(shown, `${own.name} showed ${other.name}'s ${label} (${otherStart[label]})`).not.toContain(otherStart[label]);
+      if (shown.includes(otherStart[label])) foreign.push(`${own.name} showed ${other.name}'s ${label} (${otherStart[label]})`);
     }
   }
+  expect(foreign, foreign.join("; ")).toEqual([]);
 
-  // ...and that is not vacuous: both refreshes published a new last-update time, and they overlapped
-  // (finished less than 1s apart, while each one alone takes over 1s).
+  // ...and that is not vacuous: both refreshes published a new last-update time, and they overlapped:
+  // each one took over 1s (the locate-poll wait), yet they finished less than 1s apart.
   const after = await page.evaluate((ids) => {
     const hass = document.querySelector("home-assistant").hass;
     return ids.map((eid) => hass.states[eid].attributes.last_update_time);
@@ -129,5 +150,7 @@ test("two watches refreshed together never show each other's values", async () =
   expect(after[1], `${b.name}'s refresh published no new last-update time`).not.toEqual(before[1]);
   const [tA, tB] = after.map((t) => new Date(t).getTime());
   expect(Number.isFinite(tA) && Number.isFinite(tB), "last_update_time is not a timestamp").toBe(true);
+  for (const [w, ms] of [[a, pressMs[0]], [b, pressMs[1]]])
+    expect(ms, `${w.name}'s refresh took under 1s, so finishing close together proves no overlap`).toBeGreaterThanOrEqual(1000);
   expect(Math.abs(tA - tB), "the two refreshes did not overlap").toBeLessThan(1000);
 });

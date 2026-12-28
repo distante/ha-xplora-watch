@@ -138,6 +138,11 @@ class _DemoWatch:
     steps: int
     xcoin: int
     imei: str = _DEMO_IMEI
+    unread: int = 1
+    os_version: str = "1.0.0-demo"
+    # How many of the two demo alarms / silent-time windows this watch has (the first N).
+    alarms: int = 2
+    silents: int = 2
 
 
 @dataclass(frozen=True)
@@ -369,6 +374,10 @@ _PROFILES: Final[dict[str, _DemoProfile]] = {
                 steps=980,
                 xcoin=18,
                 imei="000000000000008",
+                unread=3,
+                os_version="1.1.0-demo",
+                alarms=1,
+                silents=0,
             ),
         ),
     ),
@@ -479,9 +488,9 @@ class DemoPyXploraApi(PyXploraApi):
             w.wuid: {
                 "battery": w.battery,
                 "onlineStatus": (WatchOnlineStatus.ONLINE if profile.online else WatchOnlineStatus.OFFLINE).value,
-                "unreadChatMessageCount": 1,
+                "unreadChatMessageCount": w.unread,
                 "swKey": w.imei,
-                "osVersion": "1.0.0-demo",
+                "osVersion": w.os_version,
                 "groupName": "GPS-Watch",
                 # Primary guardian ("FIRST") vs. Contact -> the coordinator derives is_admin from this.
                 "guardianType": profile.guardian_type,
@@ -508,7 +517,7 @@ class DemoPyXploraApi(PyXploraApi):
         }
 
     async def getWatchAlarm(self, wuid: str) -> list[dict[str, Any]] | FetchError:
-        """Two demo alarms: a school-morning one and a daily bedtime reminder."""
+        """Up to two demo alarms (the watch's `alarms`): a school-morning one and a daily bedtime reminder."""
         return [
             {
                 "id": "demo-alarm-1",
@@ -526,10 +535,10 @@ class DemoPyXploraApi(PyXploraApi):
                 "weekRepeat": "1111111",  # every day
                 "status": NormalStatus.ENABLE.value,
             },
-        ]
+        ][: self._watch(wuid).alarms]
 
     async def getSilentTime(self, wuid: str) -> list[dict[str, Any]] | FetchError:
-        """Two demo silent-time windows: school hours and overnight."""
+        """Up to two demo silent-time windows (the watch's `silents`): school hours and overnight."""
         return [
             {
                 "id": "demo-silent-1",
@@ -547,7 +556,7 @@ class DemoPyXploraApi(PyXploraApi):
                 "weekRepeat": "1111111",  # every day
                 "status": NormalStatus.ENABLE.value,
             },
-        ]
+        ][: self._watch(wuid).silents]
 
     async def getWatchSafeZones(self, wuid: str) -> list[dict[str, Any]] | FetchError:
         """One safezone matching the profile's `safe_zone_label` scenario (none when outside).
@@ -574,7 +583,8 @@ class DemoPyXploraApi(PyXploraApi):
 
     async def getWatches(self, wuid: str) -> dict[str, Any]:
         """Synthetic hardware info; `getSWInfo` (unused by the integration) is stubbed separately."""
-        return {"imei": self._watch(wuid).imei, "osVersion": "1.0.0-demo", "qrCode": "https://example.invalid/?=demo", "model": "GPS-Watch"}
+        w = self._watch(wuid)
+        return {"imei": w.imei, "osVersion": w.os_version, "qrCode": "https://example.invalid/?=demo", "model": "GPS-Watch"}
 
     async def getSWInfo(self, wuid: str, watches: dict[str, Any] | None = None) -> dict[str, Any]:
         """Not surfaced anywhere in the integration; kept network-free for completeness."""

@@ -70,6 +70,9 @@ async def _controller(email: str = EMAIL, ids: list[str] | None = None) -> DemoP
     return controller
 
 
+_SHOWN_FIELDS = ("steps", "xcoin", "imei", "lat", "lng", "poi", "battery", "unread", "os_version", "alarms", "silents")
+
+
 def _shown(device: dict) -> tuple:
     """The per-watch values a user sees, read from a `getDevice` status dict."""
     return (
@@ -80,6 +83,10 @@ def _shown(device: dict) -> tuple:
         device["lng"],
         device["poi"],
         device["watch_battery"],
+        device["unreadChatMessageCount"],
+        device["getWatches"]["osVersion"],
+        len(device["getWatchAlarm"]),
+        len(device["getSilentTime"]),
     )
 
 
@@ -95,7 +102,8 @@ async def test_multi_watch_account_owns_two_watches_with_distinct_values() -> No
     assert controller.getWatchUserNames() == ["Ella", "Finn"]
     shown_a, shown_b = _shown(controller.getDevice(A)), _shown(controller.getDevice(B))
     # Every shown value differs, so a mix-up between the two can never look correct.
-    assert all(a != b for a, b in zip(shown_a, shown_b, strict=True)), (shown_a, shown_b)
+    shared = [f for f, a, b in zip(_SHOWN_FIELDS, shown_a, shown_b, strict=True) if a == b]
+    assert shared == [], f"Ella and Finn show the same {shared}"
     # Both watches belong to the same Guardian account.
     assert controller.getDevice(A)["guardianType"] == controller.getDevice(B)["guardianType"] == "FIRST"
 
@@ -185,5 +193,17 @@ async def test_overlapping_refreshes_on_the_multi_watch_account_keep_each_watch_
 
     for wuid, data in ((A, data_a), (B, data_b)):
         entry = data[wuid]
-        got = (entry["step_day"], entry["xcoin"], entry["imei"], entry["lat"], entry["lng"], entry["poi"], entry["battery"])
+        got = (
+            entry["step_day"],
+            entry["xcoin"],
+            entry["imei"],
+            entry["lat"],
+            entry["lng"],
+            entry["poi"],
+            entry["battery"],
+            entry["unreadMsg"],
+            entry["os_version"],
+            len(entry["alarm"]),
+            len(entry["silent"]),
+        )
         assert got == expected[wuid], f"watch {wuid[-1]} got {got}, expected its own {expected[wuid]}"

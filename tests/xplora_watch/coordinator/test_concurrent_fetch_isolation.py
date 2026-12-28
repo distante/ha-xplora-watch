@@ -24,7 +24,20 @@ WUID_A = "watch-id-aaaaaaaaaaaaaaaaaaaaaa"
 WUID_B = "watch-id-bbbbbbbbbbbbbbbbbbbbbb"
 
 
-def _device(steps: int, imei: str, lat: float, lng: float, poi: str, battery: int, model: str, os_version: str) -> dict[str, Any]:
+def _device(
+    steps: int,
+    imei: str,
+    lat: float,
+    lng: float,
+    poi: str,
+    battery: int,
+    model: str,
+    os_version: str,
+    xcoin: int,
+    unread: int,
+    alarms: list[dict[str, Any]],
+    silents: list[dict[str, Any]],
+) -> dict[str, Any]:
     """A `deviceList`-shaped status dict, as `controller.getDevice` returns it."""
     return {
         "lat": lat,
@@ -35,19 +48,47 @@ def _device(steps: int, imei: str, lat: float, lng: float, poi: str, battery: in
         "watch_battery": battery,
         "watch_charging": False,
         "isInSafeZone": True,
-        "unreadChatMessageCount": 0,
+        "unreadChatMessageCount": unread,
         "getWatchOnlineStatus": "ONLINE",
         "getWatchUserSteps": {"day": steps},
-        "getWatchUserXCoins": 0,
-        "getWatchAlarm": [],
-        "getSilentTime": [],
+        "getWatchUserXCoins": xcoin,
+        "getWatchAlarm": alarms,
+        "getSilentTime": silents,
         "getWatches": {"imei": imei, "osVersion": os_version, "model": model},
     }
 
 
 DEVICES = {
-    WUID_A: _device(1302, "111111111111111", 52.52, 13.405, "School", 80, "X6", "1.0"),
-    WUID_B: _device(2581, "222222222222222", 48.137, 11.575, "Park", 25, "X5", "2.0"),
+    # Every value differs between the two watches (the mix-up on a real account hit steps, XCoins,
+    # unread count, silent times and IMEI), so no mix-up can pass as correct.
+    WUID_A: _device(
+        1302,
+        "111111111111111",
+        52.52,
+        13.405,
+        "School",
+        80,
+        "X6",
+        "1.0",
+        xcoin=1440,
+        unread=0,
+        alarms=[{"id": "alarm-a"}],
+        silents=[{"id": "silent-a1"}, {"id": "silent-a2"}],
+    ),
+    WUID_B: _device(
+        2581,
+        "222222222222222",
+        48.137,
+        11.575,
+        "Park",
+        25,
+        "X5",
+        "2.0",
+        xcoin=1849,
+        unread=4,
+        alarms=[],
+        silents=[{"id": "silent-b1"}],
+    ),
 }
 ADDRESSES = {WUID_A: "Address A", WUID_B: "Address B"}
 
@@ -91,8 +132,30 @@ async def test_overlapping_refreshes_keep_each_watch_own_values(coordinator: Xpl
 
     for wuid, data in ((WUID_A, data_a), (WUID_B, data_b)):
         entry, dev = data[wuid], DEVICES[wuid]
-        got = (entry["step_day"], entry["imei"], entry["lat"], entry["lng"], entry["poi"], entry["battery"])
-        want = (dev["getWatchUserSteps"]["day"], dev["getWatches"]["imei"], dev["lat"], dev["lng"], dev["poi"], dev["watch_battery"])
+        got = (
+            entry["step_day"],
+            entry["xcoin"],
+            entry["unreadMsg"],
+            entry["alarm"],
+            entry["silent"],
+            entry["imei"],
+            entry["lat"],
+            entry["lng"],
+            entry["poi"],
+            entry["battery"],
+        )
+        want = (
+            dev["getWatchUserSteps"]["day"],
+            dev["getWatchUserXCoins"],
+            dev["unreadChatMessageCount"],
+            dev["getWatchAlarm"],
+            dev["getSilentTime"],
+            dev["getWatches"]["imei"],
+            dev["lat"],
+            dev["lng"],
+            dev["poi"],
+            dev["watch_battery"],
+        )
         assert got == want, f"watch {wuid[-3:]} got {got}, expected its own {want} -- the refreshes mixed watches"
         assert (entry["model"], entry["os_version"], entry["watch_id"]) == (
             dev["getWatches"]["model"],
