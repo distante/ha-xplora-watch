@@ -58,43 +58,52 @@ without any warning.
 Replace `<base>` and `<file>` with real values before you run a command; the shell rejects them
 as-is.
 
-**Option A (default): take a snapshot before you break anything.**
+**Option A (default): take a snapshot before you break anything**, also for a hand-made break (then
+A3 is your hand edit; A4 to A6 stay the same). The steps are numbered A1 to A6 so they don't mix
+with the loop's steps 1 to 4.
 
 ```bash
-git diff HEAD --stat > "${TMPDIR:-/tmp}/before-break.txt"     # 1. save what is changed right now
-SNAP=$(git stash create); SNAP=${SNAP:-HEAD}; echo "$SNAP"     # 2. snapshot; write the printed id down
-git checkout <base> -- <file>                                  # 3. break
+git diff HEAD > "$(git rev-parse --git-dir)/before-break.diff"      # A1. save what is changed right now
+SNAP=$(git stash create) && SNAP=${SNAP:-HEAD} && echo "$SNAP" || echo "STOP: the snapshot failed. Do not break anything."   # A2. snapshot; write the printed id down
+```
+
+Run A3 only if A2 printed an id or `HEAD`:
+
+```bash
+git checkout <base> -- <file>                                       # A3. break
 ```
 
 Stop here. Run the test and read the red. Only then go on:
 
 ```bash
-git checkout "$SNAP" -- <file>                                 # 4. restore the file from the snapshot
-git diff "$SNAP" -- <file>                                     # 5. must print nothing
-git diff HEAD --stat | diff - "${TMPDIR:-/tmp}/before-break.txt"   # 6. must print nothing
+git checkout "$SNAP" -- <file>                                      # A4. restore the file from the snapshot
+git diff "$SNAP" -- <file>                                          # A5. must print nothing
+git diff HEAD | diff - "$(git rev-parse --git-dir)/before-break.diff"   # A6. must print nothing
 ```
 
 - `git stash create` saves your uncommitted changes as a snapshot and prints its id. It does not
   change your files. When nothing is uncommitted it prints nothing, so `${SNAP:-HEAD}` falls back
   to HEAD, which is then the same as what you had.
+- If A2 prints an error or STOP, stop. Do not go on with HEAD; use Option B, or break and restore by
+  hand.
 - If your shell forgets variables between commands, type the printed id in place of `"$SNAP"`. If
   you lost the id, stop; do not use HEAD.
 - Take a new snapshot before every break. Never reuse one from an earlier test: it would undo the
   work you did since.
-- Restore every file you broke from that snapshot, and run step 5 for each of them.
-- If the file does not exist in `<base>` (it is new in your change), step 3 fails: break it by hand
-  instead. Step 4 still restores it, as long as it was added with `git add`.
+- Restore every file you broke from that snapshot, and run A5 for each of them.
+- If the file does not exist in `<base>` (it is new in your change), A3 fails: break it by hand
+  instead. A4 still restores it, as long as it was added with `git add` or already committed.
 - The snapshot skips files never added with `git add`. Break and restore such a file by hand.
-- Step 4 also stages the file (`git status` shows `M ` instead of ` M`). This is harmless; leave it.
+- A4 also stages the file (`git status` shows `M ` instead of ` M`). This is harmless; leave it.
 
 **Option B: commit first**, only if you are allowed to commit now; otherwise use Option A. Commit
-all uncommitted changes to the files you will break. Then HEAD is what you had, and
-`git checkout HEAD -- <file>` restores it safely. Run steps 1 and 6 anyway, and for step 5 use
+all uncommitted changes to the files you will break. Then HEAD is what you had. After the commit,
+run A1, break, restore with `git checkout HEAD -- <file>`, then run A6. For A5 use
 `git diff HEAD -- <file>`.
 
-**Always check.** Steps 5 and 6 must print nothing. If not, stop and fix it before you go on. Use
-`git diff HEAD`, not plain `git diff`: step 4 stages the file, so plain `git diff` would stop
-showing it even when nothing was lost.
+**Always check.** A5 and A6 must print nothing. If not, stop and fix it before you go on. Use
+`git diff HEAD`, not plain `git diff`: A4 stages the file, so plain `git diff` would stop showing it
+even when nothing was lost.
 
 **Don't:**
 
