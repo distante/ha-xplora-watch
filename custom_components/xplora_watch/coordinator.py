@@ -1030,17 +1030,14 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             # overlay the result onto the deviceList status below. The return tells us whether
             # the watch actually reported (fix advanced) -> the last-update status.
             responded = await self._refresh_watch_fix(wuid, device)
+            fetched_chats: dict[str, Any] | None = None
             if include_chats:
                 res_chats = await self.controller.getWatchChatsRaw(
                     wuid, limit=message_limit, show_del_msg=remove_message, mark_as_read=auto_mark_read
                 )
                 if isinstance(res_chats, ChatsNew):
                     res_chats = res_chats.to_dict()
-                chats = ChatsNew.from_dict(res_chats).to_dict()
-            else:
-                # Chats are not fetched here -> reuse the last-known messages (updated only by the
-                # `read_message` service) instead of issuing a fresh request.
-                chats = (self.data or {}).get(wuid, {}).get(SENSOR_MESSAGE, {}) or {}
+                fetched_chats = ChatsNew.from_dict(res_chats).to_dict()
 
             # Battery/charging/location/unread-count come from the `deviceList` call
             # `setDevices()` already made (see ISSUE-12), overlaid with the fresh fix above.
@@ -1069,6 +1066,11 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             }
             if include_history:
                 await self._fetch_loc_history(wuid)
+            # Chats not fetched here -> carry forward the last-known messages (updated only by the
+            # `read_message` service) instead of issuing a fresh request. Read them HERE, after the
+            # last network wait and right before storing, so messages read while this refresh
+            # waited are not overwritten by older ones.
+            chats = fetched_chats if fetched_chats is not None else (self.data or {}).get(wuid, {}).get(SENSOR_MESSAGE, {}) or {}
             watch_data = self.get_data(wuid, chats, values)
             # Record the per-watch update outcome. A primary guardian drives location tracking, so
             # the watch accepting the locate request (ok) vs. being off / out of reach (no_response)
@@ -1375,6 +1377,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def opencagedata(self, lat: float, lng: float) -> tuple[str | None, str | None]:
         """Reverse-geocode via opencagedata.com -> `(address, licence)`; mapbox.com on failure."""
+        location_name: str | None = None
         try:
             async with OpenCageGeocodeUA(self._opencage_apikey) as geocoder:
                 results: list[Any] = await geocoder.reverse_geocode_async(
@@ -1386,7 +1389,9 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
                 return location_name, licence
         except aiohttp.ContentTypeError:
             self._log.debug("error about open.com using mapbox.com")
-            return await self.mapbox(lat, lng)
+            mapbox_name, mapbox_licence = await self.mapbox(lat, lng)
+            # Only the licence call may have failed: keep OpenCage's address if mapbox finds none.
+            return mapbox_name or location_name, mapbox_licence
 
     async def openstreetmap(self, lat: float, lng: float) -> tuple[str | None, str | None]:
         """Reverse-geocode via openstreetmap.org -> `(address or None, licence)`; mapbox.com on failure."""
@@ -1680,10 +1685,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         }
 
     async def message_data(self, wuid: str, message_limit: int, remove_message: bool) -> dict[str, Any]:
-        """Fetch message chats from Xplora."""
-        watch_entry = {}
-        if self.data:
-            watch_entry.update(self.data)
+        """Fetch message chats from Xplora and add them to the watch's current entry."""
         self._log.debug("Fetch message data from Xplora: %s", wuid[25:])
         auto_mark_read = self._resolved.auto_mark_read
         res_chats = await self.controller.getWatchChatsRaw(
@@ -1692,6 +1694,11 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         if isinstance(res_chats, ChatsNew):
             res_chats = res_chats.to_dict()
         chats = ChatsNew.from_dict(res_chats).to_dict()
-        watch_entry.update({wuid: {SENSOR_MESSAGE: chats}})
-        self.data = watch_entry
+        # Add the chats to the watch's CURRENT entry, read after the network wait, as a new dict.
+        # Never replace the entry with only its messages (the watch would lose battery, steps,
+        # position ... until the read finishes) and never write back a copy of `self.data` taken
+        # before the wait (it would undo an overlapping refresh).
+        if self.data is None:
+            self.data = {}
+        self.data[wuid] = {**self.data.get(wuid, {}), SENSOR_MESSAGE: chats}
         return res_chats

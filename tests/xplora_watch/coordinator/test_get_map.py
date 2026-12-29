@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+from unittest.mock import MagicMock
 
+import aiohttp
 from homeassistant.const import CONF_COUNTRY_CODE, CONF_LANGUAGE, CONF_PASSWORD, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import aiohttp_client
@@ -154,3 +156,30 @@ async def test_openstreetmap_content_type_error_falls_back_to_mapbox(
 
     assert location_name == MAPBOX_REVERSE_GEOCODE["features"][0]["place_name"]
     assert licence == MAPBOX_REVERSE_GEOCODE["attribution"]
+
+
+async def test_opencagedata_keeps_its_address_when_only_the_licence_call_fails(
+    coordinator: XploraDataUpdateCoordinator, monkeypatch
+) -> None:
+    """OpenCage found the address but its licence call failed and mapbox found none: keep OpenCage's address."""
+
+    class Geocoder:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def reverse_geocode_async(self, *args, **kwargs):
+            return [{"formatted": "OpenCage street 1"}]
+
+        async def licenses_async(self, *args):
+            raise aiohttp.ContentTypeError(MagicMock(), ())
+
+    async def mapbox_finds_nothing(lat, lng):
+        return None, "mapbox attribution"
+
+    monkeypatch.setattr("custom_components.xplora_watch.coordinator.OpenCageGeocodeUA", lambda key: Geocoder())
+    monkeypatch.setattr(coordinator, "mapbox", mapbox_finds_nothing)
+
+    assert await coordinator.opencagedata(52.52, 13.405) == ("OpenCage street 1", "mapbox attribution")

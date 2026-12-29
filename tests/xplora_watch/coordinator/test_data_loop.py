@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from custom_components.xplora_watch.const import ATTR_LAST_UPDATE_STATUS, LAST_UPDATE_NO_RESPONSE, LAST_UPDATE_OK
+from custom_components.xplora_watch.const import ATTR_LAST_UPDATE_STATUS, LAST_UPDATE_NO_RESPONSE, LAST_UPDATE_OK, SENSOR_MESSAGE
 from custom_components.xplora_watch.coordinator import XploraDataUpdateCoordinator
 from tests.xplora_watch.fixtures.graphql_payloads import (
     DEFAULT_WUID,
@@ -145,3 +145,23 @@ async def test_data_loop_admin_no_response_records_no_response(coordinator: Xplo
     data = coordinator.data
 
     assert data[DEFAULT_WUID][ATTR_LAST_UPDATE_STATUS] == LAST_UPDATE_NO_RESPONSE
+
+
+async def test_data_loop_without_chats_keeps_messages_read_during_its_waits(coordinator: XploraDataUpdateCoordinator, monkeypatch) -> None:
+    """A refresh that doesn't fetch chats carries forward the messages current when it stores, not older ones.
+
+    The carried-forward messages used to be read before the refresh waited on the map lookup, so a
+    read_message finishing in that wait was overwritten with the older messages (#27).
+    """
+    await coordinator.controller.setDevices([DEFAULT_WUID])
+    coordinator.data = {DEFAULT_WUID: {SENSOR_MESSAGE: {"list": ["old"]}}}
+    real_get_map = coordinator.get_map
+
+    async def read_message_lands(*args):
+        coordinator.data[DEFAULT_WUID] = {**coordinator.data[DEFAULT_WUID], SENSOR_MESSAGE: {"list": ["new"]}}
+        return await real_get_map(*args)
+
+    monkeypatch.setattr(coordinator, "get_map", read_message_lands)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False, include_chats=False)
+
+    assert coordinator.data[DEFAULT_WUID][SENSOR_MESSAGE] == {"list": ["new"]}, "the refresh put back the older messages"

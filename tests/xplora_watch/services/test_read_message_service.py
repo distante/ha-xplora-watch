@@ -182,3 +182,31 @@ async def test_no_device_target_raises(hass: HomeAssistant, coordinator_with_dat
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, ATTR_SERVICE_READ_MSG, {"device_id": []}, blocking=True)
+
+
+async def test_read_message_keeps_a_refresh_that_lands_during_the_media_fetch(
+    hass: HomeAssistant, coordinator_with_data: XploraDataUpdateCoordinator, graphql_operations
+) -> None:
+    """A refresh stored while read_message downloads media survives, and the watch never loses its values.
+
+    read_message used to write back the copy of `coordinator.data` it took at the start, undoing
+    the refresh, and meanwhile held the watch as only `{message: chats}` (#27).
+    """
+    _set_chats_fixture(graphql_operations, ["VOICE"])
+    devices = await setup_service_target(hass, coordinator_with_data)
+    battery_before = coordinator_with_data.data[DEFAULT_WUID]["battery"]
+    seen: dict = {}
+
+    async def refresh_lands(coord: XploraDataUpdateCoordinator, wuid: str, msg_id: str) -> None:
+        # What a publish right now would show for the watch.
+        seen["battery"] = coord.data[wuid].get("battery")
+        # An overlapping refresh stores a fresh entry for the watch.
+        coord.data[wuid] = {**coord.data[wuid], "battery": 11}
+
+    with patch.object(XploraMessageSensorUpdateService, "_fetch_chat_voice", new=AsyncMock(side_effect=refresh_lands)):
+        await hass.services.async_call(DOMAIN, ATTR_SERVICE_READ_MSG, {"device_id": [devices[DEFAULT_WUID]]}, blocking=True)
+
+    assert seen["battery"] == battery_before, "while reading messages the watch had lost its values"
+    entry = coordinator_with_data.data[DEFAULT_WUID]
+    assert entry["battery"] == 11, "read_message put back its old copy over the refresh"
+    assert [c["msgId"] for c in entry[SENSOR_MESSAGE]["list"]] == ["msg-0"]
