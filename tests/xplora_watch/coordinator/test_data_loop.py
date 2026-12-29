@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from custom_components.xplora_watch.const import ATTR_LAST_UPDATE_STATUS, LAST_UPDATE_NO_RESPONSE, LAST_UPDATE_OK
+from custom_components.xplora_watch.const import ATTR_LAST_UPDATE_STATUS, LAST_UPDATE_NO_RESPONSE, LAST_UPDATE_OK, SENSOR_MESSAGE
 from custom_components.xplora_watch.coordinator import XploraDataUpdateCoordinator
 from tests.xplora_watch.fixtures.graphql_payloads import (
     DEFAULT_WUID,
@@ -15,7 +15,8 @@ from tests.xplora_watch.fixtures.graphql_payloads import (
 async def test_data_loop_happy_path(coordinator: XploraDataUpdateCoordinator) -> None:
     """Default fixtures: battery/charging/online status all come from the single deviceList call."""
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     entry = data[DEFAULT_WUID]
     assert entry["battery"] == 80
@@ -40,7 +41,8 @@ async def test_data_loop_overlays_fresh_fix_over_stale_device_list(coordinator: 
     graphql_operations["WatchLastLocate"]["data"]["watchLastLocate"]["tm"] = 1700000600
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     entry = data[DEFAULT_WUID]
     assert entry["battery"] == 25  # fresh fix wins over the stale deviceList battery (80)
@@ -50,7 +52,7 @@ async def test_data_loop_overlays_fresh_fix_over_stale_device_list(coordinator: 
 
 
 async def test_data_loop_inverts_is_in_safe_zone(coordinator: XploraDataUpdateCoordinator, graphql_operations) -> None:
-    """isInSafeZone=True on the location flips coordinator.is_safezone to False.
+    """isInSafeZone=True on the location flips the watch's is_safezone value to False.
 
     The refresh overlays a fresh `WatchLastLocate` fix onto the `deviceList` status (see
     `_refresh_watch_fix`), so `isInSafeZone` is now sourced from the fresh fix -- set it on both
@@ -60,7 +62,8 @@ async def test_data_loop_inverts_is_in_safe_zone(coordinator: XploraDataUpdateCo
     graphql_operations["WatchLastLocate"] = {"data": make_watch_last_locate_payload(is_in_safe_zone=True)}
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID]["isSafezone"] is False
 
@@ -72,7 +75,8 @@ async def test_data_loop_carries_watch_reported_safezone_label(coordinator: Xplo
     and `WatchLastLocate` carry the field (the default fixtures report "Home").
     """
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID]["safeZoneLabel"] == "Home"
 
@@ -91,7 +95,8 @@ async def test_data_loop_overlays_fresh_fix_safezone_label(coordinator: XploraDa
     graphql_operations["WatchLastLocate"] = {"data": fresh}
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID]["safeZoneLabel"] == "School"
 
@@ -101,7 +106,8 @@ async def test_data_loop_offline_when_device_list_reports_offline(coordinator: X
     graphql_operations["deviceList"] = {"data": make_device_list_payload(online_status="OFFLINE")}
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID]["isOnline"] is False
 
@@ -119,7 +125,8 @@ async def test_data_loop_non_admin_no_response_is_still_ok(coordinator: XploraDa
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
     coordinator.is_admin[DEFAULT_WUID] = False  # secondary guardian / contact
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID][ATTR_LAST_UPDATE_STATUS] == LAST_UPDATE_OK
 
@@ -134,6 +141,27 @@ async def test_data_loop_admin_no_response_records_no_response(coordinator: Xplo
 
     await coordinator.controller.setDevices([DEFAULT_WUID])
     coordinator.is_admin[DEFAULT_WUID] = True  # primary guardian
-    data = await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False)
+    data = coordinator.data
 
     assert data[DEFAULT_WUID][ATTR_LAST_UPDATE_STATUS] == LAST_UPDATE_NO_RESPONSE
+
+
+async def test_data_loop_without_chats_keeps_messages_read_during_its_waits(coordinator: XploraDataUpdateCoordinator, monkeypatch) -> None:
+    """A refresh that doesn't fetch chats carries forward the messages current when it stores, not older ones.
+
+    The carried-forward messages used to be read before the refresh waited on the map lookup, so a
+    read_message finishing in that wait was overwritten with the older messages (#27).
+    """
+    await coordinator.controller.setDevices([DEFAULT_WUID])
+    coordinator.data = {DEFAULT_WUID: {SENSOR_MESSAGE: {"list": ["old"]}}}
+    real_get_map = coordinator.get_map
+
+    async def read_message_lands(*args):
+        coordinator.data[DEFAULT_WUID] = {**coordinator.data[DEFAULT_WUID], SENSOR_MESSAGE: {"list": ["new"]}}
+        return await real_get_map(*args)
+
+    monkeypatch.setattr(coordinator, "get_map", read_message_lands)
+    await coordinator.data_loop([DEFAULT_WUID], message_limit=10, remove_message=False, include_chats=False)
+
+    assert coordinator.data[DEFAULT_WUID][SENSOR_MESSAGE] == {"list": ["new"]}, "the refresh put back the older messages"

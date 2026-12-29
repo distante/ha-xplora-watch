@@ -33,6 +33,14 @@ Put all six watch devices in one Home Assistant area, then a single service call
 area fans out across every account: the online Guardians act, the Contact is skipped, and the
 offline watch is reported as offline.
 
+One more sentinel is deliberately NOT part of that six-account set:
+
+- `demo-siblings@xplora-watch.invalid` -- a **Guardian** of TWO watches on one account, "Ella" and
+  "Finn", whose steps, XCoins, IMEI, position, battery, unread count, firmware, alarms and silent
+  times all differ. Their safe-zone state is the same for both.
+  It exists so several watches on ONE account -- one coordinator refreshing two watches -- can be
+  exercised, e.g. to prove overlapping refreshes never mix watch values.
+
 `make_controller()` is the single entry point both `config_flow.py` and `coordinator.py` use to
 build a controller, so the check lives in exactly one place.
 
@@ -53,6 +61,7 @@ from .const import (
     DEMO_ACCOUNT_EMAIL,
     DEMO_CONTACT_ACCOUNT_EMAIL,
     DEMO_ERROR_ACCOUNT_EMAIL,
+    DEMO_MULTI_WATCH_ACCOUNT_EMAIL,
     DEMO_OFFLINE_ACCOUNT_EMAIL,
     DEMO_SECOND_PARENT_ACCOUNT_EMAIL,
     DEMO_STALE_ACCOUNT_EMAIL,
@@ -60,6 +69,7 @@ from .const import (
 from .demo_voice import DEMO_VOICE_AMR_B64
 from .pyxplora_api.const import ALL_WATCH_FUNCTIONS, WatchFunction
 from .pyxplora_api.exception_classes import ConnectionError as XploraConnectionError
+from .pyxplora_api.gql_handler_async import GQLHandler, GqlResponse
 from .pyxplora_api.model import ChatsNew, Data, SimpleChat, User
 from .pyxplora_api.pyxplora_api_async import FetchError, PyXploraApi, TokenRefreshOutcome
 from .pyxplora_api.status import ChatType, LocationType, NormalStatus, WatchOnlineStatus
@@ -97,6 +107,9 @@ DEMO_OFFLINE_WUID: Final = "00000000-0000-0000-0000-000000000004"
 DEMO_ERROR_WUID: Final = "00000000-0000-0000-0000-000000000005"
 # --- Stale demo account ("Lena", online Guardian whose watch did not respond to the locate) ---------
 DEMO_STALE_WUID: Final = "00000000-0000-0000-0000-000000000006"
+# --- Multi-watch demo account (one sign-in, two watches: "Ella" and "Finn") ------------------------
+DEMO_SIBLING_A_WUID: Final = "00000000-0000-0000-0000-000000000007"
+DEMO_SIBLING_B_WUID: Final = "00000000-0000-0000-0000-000000000008"
 
 # How old the kept fix is for a watch that did not respond to the locate request. A no-response watch
 # keeps its LAST fix (ADR 0007) -- captured before it stopped responding -- so the demo shows
@@ -106,9 +119,35 @@ DEMO_STALE_WUID: Final = "00000000-0000-0000-0000-000000000006"
 _DEMO_STALE_FIX_AGE_SECONDS: Final = 27 * 60
 
 
+_DEMO_IMEI: Final = "000000000000000"
+
+
+@dataclass(frozen=True)
+class _DemoWatch:
+    """One watch's own identity and status: a profile's `primary` watch, or one of its
+    `extra_watches` (further watches on the same account, the multi-watch persona)."""
+
+    wuid: str
+    child_name: str
+    lat: float
+    lng: float
+    poi: str
+    city: str
+    province: str
+    country: str
+    battery: int
+    steps: int
+    xcoin: int
+    imei: str = _DEMO_IMEI
+    unread: int = 1
+    os_version: str = "1.0.0-demo"
+    alarm_count: int = 2  # of the two demo alarms (the first N)
+    silent_count: int = 2  # of the two demo silent-time windows (the first N)
+
+
 @dataclass(frozen=True)
 class _DemoProfile:
-    """Everything a single demo account seeds: its user, its one watch, and its Guardian/Contact role.
+    """Everything a single demo account seeds: its user, its `primary` watch, and its Guardian/Contact role.
 
     ``guardian_type`` is what the coordinator derives ``is_admin`` from (``"FIRST"`` == the account is
     the watch's primary Guardian; anything else == a Contact, gated out of control actions, ADR 0001).
@@ -134,45 +173,46 @@ class _DemoProfile:
     later ``askWatchLocate``/``loadWatchLocation`` raises. That is the map card's Reload path (it
     presses the watch's Update button), so a rejected press can be exercised in a real browser. It is
     distinct from ``online=False`` (Offline), which returns a no-response and keeps the last fix.
+    ``extra_watches`` adds further watches to the SAME account (empty for every single-watch
+    persona). The account-level fields (role, online, responds, safezone, voice, refresh_raises)
+    apply to every watch on it; the per-watch identity/status comes from each `_DemoWatch` (`primary`
+    and `extra_watches`).
     """
 
     user_id: str
     user_name: str
-    wuid: str
-    child_name: str
+    primary: _DemoWatch
     guardian_type: str
-    lat: float
-    lng: float
-    poi: str
-    city: str
-    province: str
-    country: str
-    battery: int
-    steps: int
-    xcoin: int
     has_voice: bool
     online: bool = True
     responds: bool = True
     safe_zone_label: str = ""
     refresh_raises: bool = False
+    extra_watches: tuple[_DemoWatch, ...] = ()
+
+    def watches(self) -> tuple[_DemoWatch, ...]:
+        """Every watch on this account: the primary one first, then any `extra_watches`."""
+        return (self.primary, *self.extra_watches)
 
 
 _PROFILES: Final[dict[str, _DemoProfile]] = {
     DEMO_ACCOUNT_EMAIL: _DemoProfile(
         user_id=DEMO_USER_ID,
         user_name="Demo Parent",
-        wuid=DEMO_WUID,
-        child_name=DEMO_CHILD_NAME,
+        primary=_DemoWatch(
+            wuid=DEMO_WUID,
+            child_name=DEMO_CHILD_NAME,
+            lat=DEMO_LAT,
+            lng=DEMO_LNG,
+            poi=DEMO_POI,
+            city=DEMO_CITY,
+            province=DEMO_PROVINCE,
+            country=DEMO_COUNTRY,
+            battery=DEMO_BATTERY,
+            steps=DEMO_STEPS,
+            xcoin=DEMO_XCOIN,
+        ),
         guardian_type="FIRST",
-        lat=DEMO_LAT,
-        lng=DEMO_LNG,
-        poi=DEMO_POI,
-        city=DEMO_CITY,
-        province=DEMO_PROVINCE,
-        country=DEMO_COUNTRY,
-        battery=DEMO_BATTERY,
-        steps=DEMO_STEPS,
-        xcoin=DEMO_XCOIN,
         has_voice=True,
         # Patrick is inside the LEGOLAND safezone, so the safezone entities have live demo data.
         safe_zone_label="LEGOLAND",
@@ -180,57 +220,63 @@ _PROFILES: Final[dict[str, _DemoProfile]] = {
     DEMO_SECOND_PARENT_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_second_parent_account",
         user_name="Demo Second Parent",
-        wuid=DEMO_SECOND_PARENT_WUID,
-        child_name="Rosa",
+        primary=_DemoWatch(
+            wuid=DEMO_SECOND_PARENT_WUID,
+            child_name="Rosa",
+            # Europa-Park, Rust, Baden-Württemberg.
+            lat=48.2664,
+            lng=7.7220,
+            poi="Europa-Park",
+            city="Rust",
+            province="Baden-Württemberg",
+            country="Deutschland",
+            battery=64,
+            steps=5120,
+            xcoin=88,
+        ),
         guardian_type="FIRST",
-        # Europa-Park, Rust, Baden-Württemberg.
-        lat=48.2664,
-        lng=7.7220,
-        poi="Europa-Park",
-        city="Rust",
-        province="Baden-Württemberg",
-        country="Deutschland",
-        battery=64,
-        steps=5120,
-        xcoin=88,
         has_voice=False,
     ),
     DEMO_CONTACT_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_contact_account",
         user_name="Demo Contact",
-        wuid=DEMO_CONTACT_WUID,
-        child_name="Timmy",
+        primary=_DemoWatch(
+            wuid=DEMO_CONTACT_WUID,
+            child_name="Timmy",
+            # Miniatur Wunderland, Hamburg.
+            lat=53.5511,
+            lng=9.9937,
+            poi="Miniatur Wunderland",
+            city="Hamburg",
+            province="Hamburg",
+            country="Deutschland",
+            battery=41,
+            steps=1780,
+            xcoin=30,
+        ),
         # Not "FIRST" -> a Contact: control actions (reboot/shutdown/alarm CRUD) gate this watch out.
         guardian_type="SECOND",
-        # Miniatur Wunderland, Hamburg.
-        lat=53.5511,
-        lng=9.9937,
-        poi="Miniatur Wunderland",
-        city="Hamburg",
-        province="Hamburg",
-        country="Deutschland",
-        battery=41,
-        steps=1780,
-        xcoin=30,
         has_voice=False,
     ),
     DEMO_OFFLINE_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_offline_account",
         user_name="Demo Offline",
-        wuid=DEMO_OFFLINE_WUID,
-        child_name="Max",
+        primary=_DemoWatch(
+            wuid=DEMO_OFFLINE_WUID,
+            child_name="Max",
+            # Phantasialand, Brühl, North Rhine-Westphalia.
+            lat=50.7998,
+            lng=6.8794,
+            poi="Phantasialand",
+            city="Brühl",
+            province="Nordrhein-Westfalen",
+            country="Deutschland",
+            battery=12,
+            steps=640,
+            xcoin=15,
+        ),
         # A Guardian (so it is NOT gated) whose watch is offline -> control actions are refused.
         guardian_type="FIRST",
-        # Phantasialand, Brühl, North Rhine-Westphalia.
-        lat=50.7998,
-        lng=6.8794,
-        poi="Phantasialand",
-        city="Brühl",
-        province="Nordrhein-Westfalen",
-        country="Deutschland",
-        battery=12,
-        steps=640,
-        xcoin=15,
         has_voice=False,
         online=False,
         # An offline watch cannot accept a locate request either -> no-response, keeps the last fix.
@@ -239,45 +285,93 @@ _PROFILES: Final[dict[str, _DemoProfile]] = {
     DEMO_ERROR_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_error_account",
         user_name="Demo Error",
-        wuid=DEMO_ERROR_WUID,
-        child_name="Nora",
+        primary=_DemoWatch(
+            wuid=DEMO_ERROR_WUID,
+            child_name="Nora",
+            # Heide Park Resort, Soltau, Lower Saxony.
+            lat=53.0330,
+            lng=9.8720,
+            poi="Heide Park Resort",
+            city="Soltau",
+            province="Niedersachsen",
+            country="Deutschland",
+            battery=57,
+            steps=2960,
+            xcoin=45,
+        ),
         # A Guardian (so it drives locate tracking, like the primary) whose *forced* re-fix fails.
         guardian_type="FIRST",
-        # Heide Park Resort, Soltau, Lower Saxony.
-        lat=53.0330,
-        lng=9.8720,
-        poi="Heide Park Resort",
-        city="Soltau",
-        province="Niedersachsen",
-        country="Deutschland",
-        battery=57,
-        steps=2960,
-        xcoin=45,
         has_voice=False,
         refresh_raises=True,
     ),
     DEMO_STALE_ACCOUNT_EMAIL: _DemoProfile(
         user_id="demo_stale_account",
         user_name="Demo Stale",
-        wuid=DEMO_STALE_WUID,
-        child_name="Lena",
+        primary=_DemoWatch(
+            wuid=DEMO_STALE_WUID,
+            child_name="Lena",
+            # Tripsdrill, Cleebronn, Baden-Württemberg.
+            lat=49.0397,
+            lng=9.0803,
+            poi="Erlebnispark Tripsdrill",
+            city="Cleebronn",
+            province="Baden-Württemberg",
+            country="Deutschland",
+            battery=83,
+            steps=4210,
+            xcoin=60,
+        ),
         # A Guardian whose watch is online (keeps its map pin) but did not respond to the locate.
         guardian_type="FIRST",
-        # Tripsdrill, Cleebronn, Baden-Württemberg.
-        lat=49.0397,
-        lng=9.0803,
-        poi="Erlebnispark Tripsdrill",
-        city="Cleebronn",
-        province="Baden-Württemberg",
-        country="Deutschland",
-        battery=83,
-        steps=4210,
-        xcoin=60,
         has_voice=False,
         # Online (so the pin is retained) but the locate request was not accepted this cycle ->
         # no-response, keeps an older fix. The map draws a real pin under "Watch didn't respond -
         # location from N ago" -- the reachable-but-stale case ADR 0007 exists for.
         responds=False,
+    ),
+    DEMO_MULTI_WATCH_ACCOUNT_EMAIL: _DemoProfile(
+        user_id="demo_siblings_account",
+        user_name="Demo Siblings",
+        primary=_DemoWatch(
+            wuid=DEMO_SIBLING_A_WUID,
+            child_name="Ella",
+            # Hansa-Park, Sierksdorf, Schleswig-Holstein.
+            lat=54.0756,
+            lng=10.7792,
+            poi="Hansa-Park",
+            city="Sierksdorf",
+            province="Schleswig-Holstein",
+            country="Deutschland",
+            battery=91,
+            steps=6150,
+            xcoin=72,
+        ),
+        guardian_type="FIRST",
+        has_voice=False,
+        # Both watches answer the locate request, so a refresh waits for the fresh fix (the window
+        # in which overlapping refreshes on one account must not mix watches).
+        responds=True,
+        extra_watches=(
+            _DemoWatch(
+                wuid=DEMO_SIBLING_B_WUID,
+                child_name="Finn",
+                # Movie Park Germany, Bottrop, North Rhine-Westphalia.
+                lat=51.6219,
+                lng=6.9733,
+                poi="Movie Park Germany",
+                city="Bottrop",
+                province="Nordrhein-Westfalen",
+                country="Deutschland",
+                battery=33,
+                steps=980,
+                xcoin=18,
+                imei="000000000000008",
+                unread=3,
+                os_version="1.1.0-demo",
+                alarm_count=1,
+                silent_count=0,
+            ),
+        ),
     ),
 }
 
@@ -305,6 +399,23 @@ def make_controller(**kwargs: Any) -> PyXploraApi:
     return PyXploraApi(**kwargs)
 
 
+class _OfflineGQLHandler(GQLHandler):
+    """The demo client's GraphQL handler: refuses every request instead of sending it to Xplora.
+
+    Every Xplora request goes through `runGqlQuery_a`, so this is the one place that keeps a demo
+    account network-free. A method the demo does not fake (e.g. `getAppVersion`) fails loudly here
+    rather than quietly reaching the real server.
+    """
+
+    async def runGqlQuery_a(
+        self,
+        query: str,
+        variables: dict[str, Any] | None = None,
+        operation_name: str | None = None,
+    ) -> GqlResponse:
+        raise RuntimeError(f"a demo account never contacts the Xplora server; refused {operation_name or 'a query'}")
+
+
 class DemoPyXploraApi(PyXploraApi):
     """Drop-in `PyXploraApi` replacement that never talks to the Xplora servers.
 
@@ -315,6 +426,8 @@ class DemoPyXploraApi(PyXploraApi):
     def __init__(self, **kwargs: Any) -> None:
         """Pick the demo profile from the sign-in email, then init the base client (network-free)."""
         self._profile = _profile_for(kwargs.get("email"))
+        # Every watch on this account by wuid (just one for every persona but the multi-watch one).
+        self._watches: dict[str, _DemoWatch] = {w.wuid: w for w in self._profile.watches()}
         # For the `refresh_raises` profile: the FIRST fix cycle must still succeed so the entry loads
         # with a real position; only forced re-fixes after that raise. `askWatchLocate` is the
         # once-per-cycle entry point (`coordinator._refresh_watch_fix` calls it once, then reads
@@ -324,24 +437,42 @@ class DemoPyXploraApi(PyXploraApi):
         # watch stopped responding so its shown age grows over the session (ADR 0007). A watch that
         # responds to the locate ignores this and re-fixes to `now` -- see `_fix_tm`.
         self._frozen_fix_tm = int(time.time()) - _DEMO_STALE_FIX_AGE_SECONDS
+        # The last fix time reported per watch, so a responding watch's fix never goes backwards.
+        self._last_fix_tm: dict[str, int] = {}
         super().__init__(**kwargs)
 
+    def _reset(self, *args: Any, **kwargs: Any) -> None:
+        """Init the base client's state, then swap in the handler that refuses all network requests."""
+        super()._reset(*args, **kwargs)
+        self._gql_handler = _OfflineGQLHandler(
+            self._countrycode, self._phoneNumber, self._password, self._userLang, self._timeZone, self._email
+        )
+
+    def _watch(self, wuid: str | None) -> _DemoWatch:
+        """The account's watch with this wuid; the primary watch for an unknown/empty one.
+
+        The fallback keeps the single-watch personas exactly as before, when every method served the
+        profile's one watch whatever wuid it was asked for.
+        """
+        return self._watches.get(wuid or "", self._profile.primary)
+
     async def init(self, *args: Any, **kwargs: Any) -> None:
-        """Seed this account's single demo child instead of logging in."""
+        """Seed this account's demo child (or children) instead of logging in."""
         profile = self._profile
         self.user = {"id": profile.user_id, "name": profile.user_name}
         self.watchs = [
             {
                 "ward": {
-                    "id": profile.wuid,
-                    "name": profile.child_name,
+                    "id": w.wuid,
+                    "name": w.child_name,
                     "phoneNumber": "+490000000000",
-                    "xcoin": profile.xcoin,
-                    "currentStep": profile.steps,
-                    "totalStep": profile.steps,
+                    "xcoin": w.xcoin,
+                    "currentStep": w.steps,
+                    "totalStep": w.steps,
                     "file": {"id": ""},
                 }
             }
+            for w in self._watches.values()
         ]
         self.dtIssueToken = int(time.time())
 
@@ -350,15 +481,21 @@ class DemoPyXploraApi(PyXploraApi):
         return True
 
     async def reload_watch_list(self, *args: Any, **kwargs: Any) -> None:
-        """No-op: the demo account's single watch is seeded in `init`; there is no server to refetch."""
+        """No-op: the demo account's watches are seeded in `init`; there is no server to refetch."""
         return None
 
     async def setDevices(self, ids: str | list[str] | None = None, functions: frozenset[WatchFunction] = ALL_WATCH_FUNCTIONS) -> list[str]:
-        """Always resolve to this account's single demo watch, ignoring the requested `ids`."""
-        return await self._setDevices([self._profile.wuid], functions=functions)
+        """Resolve to the requested watches of this account (all of them when none are requested).
+
+        Ids this account doesn't own are ignored; if none are left, every watch is used. For a
+        single-watch persona that is exactly the old behaviour: always its one watch.
+        """
+        requested = [ids] if isinstance(ids, str) else list(ids or [])
+        wanted = [wuid for wuid in requested if wuid in self._watches]
+        return await self._setDevices(wanted or list(self._watches), functions=functions)
 
     async def getDeviceList(self) -> dict[str, dict[str, Any]]:
-        """Synthetic `deviceList` entry for this account's watch (online, at the profile's location).
+        """Synthetic `deviceList` entries, one per watch on this account (online, at the profile's location).
 
         Carries the watch-model fields (`swKey`/`osVersion`/`groupName`) that `_setDevice`
         now reads straight from the deviceList item instead of a separate `Watches` call, plus the
@@ -366,38 +503,39 @@ class DemoPyXploraApi(PyXploraApi):
         """
         profile = self._profile
         return {
-            profile.wuid: {
-                "battery": profile.battery,
+            w.wuid: {
+                "battery": w.battery,
                 "onlineStatus": (WatchOnlineStatus.ONLINE if profile.online else WatchOnlineStatus.OFFLINE).value,
-                "unreadChatMessageCount": 1,
-                "swKey": "000000000000000",
-                "osVersion": "1.0.0-demo",
+                "unreadChatMessageCount": w.unread,
+                "swKey": w.imei,
+                "osVersion": w.os_version,
                 "groupName": "GPS-Watch",
                 # Primary guardian ("FIRST") vs. Contact -> the coordinator derives is_admin from this.
                 "guardianType": profile.guardian_type,
                 "location": {
-                    "lat": profile.lat,
-                    "lng": profile.lng,
+                    "lat": w.lat,
+                    "lng": w.lng,
                     "isCharging": False,
                     "locateType": LocationType.GPS.value,
                     "isInSafeZone": bool(profile.safe_zone_label),
                     "safeZoneLabel": profile.safe_zone_label,
-                    "poi": profile.poi,
-                    "city": profile.city,
-                    "province": profile.province,
-                    "country": profile.country,
+                    "poi": w.poi,
+                    "city": w.city,
+                    "province": w.province,
+                    "country": w.country,
                     "rad": 15,
-                    "step": profile.steps,
+                    "step": w.steps,
                     "distance": -1,
                     # Fresh for a reachable watch, frozen-stale for an offline one (ADR 0007).
-                    "tm": self._fix_tm(),
+                    "tm": self._fix_tm(w.wuid),
                 },
-                "stepsInfo": {"todaysSteps": profile.steps},
+                "stepsInfo": {"todaysSteps": w.steps},
             }
+            for w in self._watches.values()
         }
 
     async def getWatchAlarm(self, wuid: str) -> list[dict[str, Any]] | FetchError:
-        """Two demo alarms: a school-morning one and a daily bedtime reminder."""
+        """Up to two demo alarms (the watch's `alarm_count`): a school-morning one and a daily bedtime reminder."""
         return [
             {
                 "id": "demo-alarm-1",
@@ -415,10 +553,10 @@ class DemoPyXploraApi(PyXploraApi):
                 "weekRepeat": "1111111",  # every day
                 "status": NormalStatus.ENABLE.value,
             },
-        ]
+        ][: self._watch(wuid).alarm_count]
 
     async def getSilentTime(self, wuid: str) -> list[dict[str, Any]] | FetchError:
-        """Two demo silent-time windows: school hours and overnight."""
+        """Up to two demo silent-time windows (the watch's `silent_count`): school hours and overnight."""
         return [
             {
                 "id": "demo-silent-1",
@@ -436,7 +574,7 @@ class DemoPyXploraApi(PyXploraApi):
                 "weekRepeat": "1111111",  # every day
                 "status": NormalStatus.ENABLE.value,
             },
-        ]
+        ][: self._watch(wuid).silent_count]
 
     async def getWatchSafeZones(self, wuid: str) -> list[dict[str, Any]] | FetchError:
         """One safezone matching the profile's `safe_zone_label` scenario (none when outside).
@@ -448,21 +586,23 @@ class DemoPyXploraApi(PyXploraApi):
         profile = self._profile
         if not profile.safe_zone_label:
             return []
+        w = self._watch(wuid)
         return [
             {
-                "vendorId": f"demo-safezone-{profile.wuid}",
+                "vendorId": f"demo-safezone-{w.wuid}",
                 "groupName": profile.safe_zone_label,
                 "name": profile.safe_zone_label,
-                "lat": str(profile.lat),
-                "lng": str(profile.lng),
+                "lat": str(w.lat),
+                "lng": str(w.lng),
                 "rad": 300,
-                "address": f"{profile.poi}, {profile.city}",
+                "address": f"{w.poi}, {w.city}",
             }
         ]
 
     async def getWatches(self, wuid: str) -> dict[str, Any]:
         """Synthetic hardware info; `getSWInfo` (unused by the integration) is stubbed separately."""
-        return {"imei": "000000000000000", "osVersion": "1.0.0-demo", "qrCode": "https://example.invalid/?=demo", "model": "GPS-Watch"}
+        w = self._watch(wuid)
+        return {"imei": w.imei, "osVersion": w.os_version, "qrCode": "https://example.invalid/?=demo", "model": "GPS-Watch"}
 
     async def getSWInfo(self, wuid: str, watches: dict[str, Any] | None = None) -> dict[str, Any]:
         """Not surfaced anywhere in the integration; kept network-free for completeness."""
@@ -472,7 +612,7 @@ class DemoPyXploraApi(PyXploraApi):
         """No avatar for the demo child, as requested."""
         return ""
 
-    def _fix_tm(self) -> int:
+    def _fix_tm(self, wuid: str, *, fresh: bool = False) -> int:
         """The epoch-seconds `tm` of the fix this watch reports.
 
         Poll outcome and fix freshness are independent (ADR 0007). A watch that accepts the locate
@@ -481,7 +621,18 @@ class DemoPyXploraApi(PyXploraApi):
         from N ago" age grows over the session instead of fabricating a fresh "just now". This is
         independent of `online`: an online-but-unresponsive watch keeps its pin *and* reads stale.
         """
-        return int(time.time()) if self._profile.responds else self._frozen_fix_tm
+        if not self._profile.responds:
+            return self._frozen_fix_tm
+        # Never older than a fix already reported for this watch, and a fix read after a locate
+        # (`fresh`) is always newer than any before it -- even inside the same second -- the way a
+        # real watch's new fix is. Otherwise a refresh could see "no newer fix yet" and wait for the
+        # second, 5s locate poll, which the browser test's timing does not allow for.
+        last = self._last_fix_tm.get(wuid)
+        tm = int(time.time())
+        if last is not None:
+            tm = max(tm, last + 1 if fresh else last)
+        self._last_fix_tm[wuid] = tm
+        return tm
 
     async def askWatchLocate(self, wuid: str) -> bool:
         """Whether the watch accepted the locate request (accepted -> a fresh fix follows).
@@ -510,35 +661,36 @@ class DemoPyXploraApi(PyXploraApi):
         `tm` sits minutes in the past and does not advance -- the no-response/stale case (ADR 0007).
         """
         profile = self._profile
-        fix_tm = self._fix_tm()
+        w = self._watch(wuid)
+        fix_tm = self._fix_tm(w.wuid, fresh=True)
         watch_last_location = {
             "tm": fix_tm,
-            "lat": profile.lat,
-            "lng": profile.lng,
+            "lat": w.lat,
+            "lng": w.lng,
             "rad": 15,
-            "poi": profile.poi,
-            "city": profile.city,
-            "province": profile.province,
-            "country": profile.country,
+            "poi": w.poi,
+            "city": w.city,
+            "province": w.province,
+            "country": w.country,
             "locateType": LocationType.GPS.value,
             "isInSafeZone": bool(profile.safe_zone_label),
             "safeZoneLabel": profile.safe_zone_label,
-            "battery": profile.battery,
+            "battery": w.battery,
             "isCharging": False,
         }
         return {
             "tm": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(fix_tm)),
-            "lat": profile.lat,
-            "lng": profile.lng,
+            "lat": w.lat,
+            "lng": w.lng,
             "rad": 15,
-            "poi": profile.poi,
-            "city": profile.city,
-            "province": profile.province,
-            "country": profile.country,
+            "poi": w.poi,
+            "city": w.city,
+            "province": w.province,
+            "country": w.country,
             "locateType": LocationType.GPS.value,
             "isInSafeZone": bool(profile.safe_zone_label),
             "safeZoneLabel": profile.safe_zone_label,
-            "watch_battery": profile.battery,
+            "watch_battery": w.battery,
             "watch_charging": False,
             "watch_last_location": watch_last_location,
         }
@@ -551,23 +703,27 @@ class DemoPyXploraApi(PyXploraApi):
         text-only chats so a shared media cache can't collide across accounts.
         """
         profile = self._profile
+        w = self._watch(wuid)
+        # An extra watch on a multi-watch account gets its own msgIds (suffixed with its whole wuid,
+        # which is unique), so ids stay unique per account. The primary watch keeps the plain ids.
+        suffix = "" if w.wuid == profile.primary.wuid else f"-{w.wuid}"
         now = int(time.time())
-        child = User(id=profile.wuid, userId=profile.wuid, name=profile.child_name)
+        child = User(id=w.wuid, userId=w.wuid, name=w.child_name)
         parent = User(id=profile.user_id, userId=profile.user_id, name=profile.user_name)
         messages = [
             SimpleChat(
-                id="demo-msg-1",
-                msgId="demo-msg-1",
+                id=f"demo-msg-1{suffix}",
+                msgId=f"demo-msg-1{suffix}",
                 readFlag=0,
                 sender=child,
                 receiver=parent,
-                data=Data(tm=now - 3600, sender_name=profile.child_name, text=f"I'm at {profile.poi} with friends!"),
+                data=Data(tm=now - 3600, sender_name=w.child_name, text=f"I'm at {w.poi} with friends!"),
                 create=now - 3600,
                 type=ChatType.TEXT.value,
             ),
             SimpleChat(
-                id="demo-msg-2",
-                msgId="demo-msg-2",
+                id=f"demo-msg-2{suffix}",
+                msgId=f"demo-msg-2{suffix}",
                 readFlag=1,
                 sender=parent,
                 receiver=child,
@@ -584,7 +740,7 @@ class DemoPyXploraApi(PyXploraApi):
                     readFlag=0,
                     sender=child,
                     receiver=parent,
-                    data=Data(tm=now - 2400, sender_name=profile.child_name),
+                    data=Data(tm=now - 2400, sender_name=w.child_name),
                     create=now - 2400,
                     type=ChatType.VOICE.value,
                 )
@@ -594,18 +750,19 @@ class DemoPyXploraApi(PyXploraApi):
     async def getNotifications(self, uid: str = "", offset: int = 0, limit: int = 20) -> list[SimpleChat]:
         """A network-free notification feed so the call/SOS/power/low-battery surface is demoable.
 
-        One synthetic entry per category, all routed to this account's watch via `sender.id`. No real
+        One synthetic entry per category, all routed to this account's primary watch via `sender.id`. No real
         CALL_LOG was ever captured, so the call entry is built from the documented fields (ref:XW-020):
         a missed incoming call. Newest-first, like the real feed.
         """
         profile = self._profile
         now = int(time.time())
-        watch = User(id=profile.wuid, userId=profile.wuid, name=profile.child_name)
+        primary = profile.primary
+        watch = User(id=primary.wuid, userId=primary.wuid, name=primary.child_name)
         guardian = User(id=profile.user_id, userId=profile.user_id, name=profile.user_name)
 
         def _entry(suffix: str, type_: ChatType, create: int, data: Data) -> SimpleChat:
             return SimpleChat(
-                id=f"demo-notif-{profile.wuid}-{suffix}",
+                id=f"demo-notif-{primary.wuid}-{suffix}",
                 msgId=f"demo-notif-{suffix}",
                 readFlag=1,
                 sender=watch,
@@ -629,8 +786,8 @@ class DemoPyXploraApi(PyXploraApi):
                     call_mode_detail=50,
                 ),
             ),
-            _entry("sos", ChatType.SOS, now - 1800, Data(lat=profile.lat, lng=profile.lng, battery=profile.battery)),
-            _entry("power", ChatType.POWER_ON, now - 3600, Data(lat=profile.lat, lng=profile.lng, battery=profile.battery)),
+            _entry("sos", ChatType.SOS, now - 1800, Data(lat=primary.lat, lng=primary.lng, battery=primary.battery)),
+            _entry("power", ChatType.POWER_ON, now - 3600, Data(lat=primary.lat, lng=primary.lng, battery=primary.battery)),
             _entry("lowpower", ChatType.LOW_POWER, now - 7200, Data(battery=15)),
         ]
 
@@ -641,17 +798,17 @@ class DemoPyXploraApi(PyXploraApi):
         (last ~2 hours) so they fall inside the sensor's bounded window and the card's default range.
         `tm` is epoch seconds (the coordinator normalizes to ms), matching the real API.
         """
-        profile = self._profile
+        w = self._watch(wuid)
         now = int(time.time())
         # A handful of points walking away from and back toward the demo home, a few minutes apart.
         offsets = [0.0, 0.0006, 0.0013, 0.0009, 0.0003]
         points = [
             {
                 "tm": now - (len(offsets) - i) * 600,
-                "lat": profile.lat + off,
-                "lng": profile.lng + off,
+                "lat": w.lat + off,
+                "lng": w.lng + off,
                 "rad": 30,
-                "city": profile.city,
+                "city": w.city,
                 "addr": f"Demo Street {i + 1}",
                 "poi": "",
                 "locateType": LocationType.GPS.value,

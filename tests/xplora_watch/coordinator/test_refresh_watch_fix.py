@@ -17,7 +17,7 @@ def _fresh(tm, lat, lng):
     return {"tm": "2023-11-14 22:13:20", "watch_last_location": {"tm": tm, "lat": lat, "lng": lng}}
 
 
-async def _overlay(coordinator, monkeypatch, fresh):
+async def _overlay(coordinator, monkeypatch, device, fresh):
     async def _not_reachable(_wuid):
         return False  # single read, no poll sleep; the overlay still runs regardless of reachability
 
@@ -26,20 +26,20 @@ async def _overlay(coordinator, monkeypatch, fresh):
 
     monkeypatch.setattr(coordinator.controller, "askWatchLocate", _not_reachable)
     monkeypatch.setattr(coordinator.controller, "loadWatchLocation", _load)
-    await coordinator._refresh_watch_fix(DEFAULT_WUID)
+    await coordinator._refresh_watch_fix(DEFAULT_WUID, device)
 
 
 async def test_tm_does_not_advance_without_a_position(coordinator, monkeypatch) -> None:
-    coordinator.device = {"tm": 1700000000, "lat": 52.5, "lng": 13.4}
-    await _overlay(coordinator, monkeypatch, _fresh(1700003600, None, None))
+    device = {"tm": 1700000000, "lat": 52.5, "lng": 13.4}
+    await _overlay(coordinator, monkeypatch, device, _fresh(1700003600, None, None))
     # No position in the fresh payload -> the pin is unchanged, so its fix age must be too.
-    assert coordinator.device["tm"] == 1700000000
-    assert coordinator.device["lat"] == 52.5
+    assert device["tm"] == 1700000000
+    assert device["lat"] == 52.5
 
 
 async def test_tm_advances_with_a_position(coordinator, monkeypatch) -> None:
-    coordinator.device = {"tm": 1700000000, "lat": 52.5, "lng": 13.4}
-    await _overlay(coordinator, monkeypatch, _fresh(1700003600, 52.53, 13.41))
+    device = {"tm": 1700000000, "lat": 52.5, "lng": 13.4}
+    await _overlay(coordinator, monkeypatch, device, _fresh(1700003600, 52.53, 13.41))
     # A real new fix (position + tm together) advances both.
-    assert coordinator.device["tm"] == 1700003600
-    assert coordinator.device["lat"] == 52.53
+    assert device["tm"] == 1700003600
+    assert device["lat"] == 52.53

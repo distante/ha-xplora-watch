@@ -98,17 +98,26 @@ async def test_last_tracking_is_none_when_fix_time_unknown(
     mock_config_entry_phone: MockConfigEntry,
     coordinator_with_data: XploraDataUpdateCoordinator,
     mock_home_zone,
+    monkeypatch,
 ) -> None:
     """Unknown fix time stays unknown end-to-end: with no `tm`, `get_location` emits None (never a
-    fabricated now()), and that None reaches the tracker attribute. Driving `get_location` -- rather
-    than poking the resolved data dict -- is what gives this teeth against the removed fabrication."""
-    coordinator_with_data.device["tm"] = None
-    coordinator_with_data.get_location()
-    # Route the None through the REAL resolver: `get_data` is what wires `self.last_track_time` into
-    # the per-watch dict the tracker reads. Re-running it (instead of hand-copying the key) gives the
-    # attribute assertion below teeth against `get_data` ever sourcing `lastTrackTime` from elsewhere.
-    coordinator_with_data.data[DEFAULT_WUID] = coordinator_with_data.get_data(DEFAULT_WUID, {})[DEFAULT_WUID]
-    tracker = _make_tracker(hass, mock_config_entry_phone, coordinator_with_data)
+    fabricated now()), and that None reaches the tracker attribute. Driving the real refresh loop --
+    rather than poking the resolved data dict -- is what gives this teeth against the removed
+    fabrication and against `get_data` ever sourcing `lastTrackTime` from elsewhere."""
+    coord = coordinator_with_data
+    coord.controller.getDevice(wuid=DEFAULT_WUID)["tm"] = None
 
-    assert coordinator_with_data.last_track_time is None
+    async def _not_reachable(_wuid):
+        return False
+
+    async def _no_fresh_fix(_wuid, with_ask=False):
+        return {}  # nothing to overlay -> the device's (unknown) tm stands
+
+    monkeypatch.setattr(coord.controller, "askWatchLocate", _not_reachable)
+    monkeypatch.setattr(coord.controller, "loadWatchLocation", _no_fresh_fix)
+    await coord.data_loop([DEFAULT_WUID], 10, False, include_chats=False)
+    data = coord.data
+    tracker = _make_tracker(hass, mock_config_entry_phone, coord)
+
+    assert data[DEFAULT_WUID]["lastTrackTime"] is None
     assert tracker.extra_state_attributes["last tracking"] is None

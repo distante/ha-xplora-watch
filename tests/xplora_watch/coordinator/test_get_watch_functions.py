@@ -6,14 +6,14 @@ from custom_components.xplora_watch.coordinator import XploraDataUpdateCoordinat
 from tests.xplora_watch.fixtures.graphql_payloads import DEFAULT_WUID
 
 
-async def test_get_watch_functions_sets_fields_from_device(coordinator: XploraDataUpdateCoordinator) -> None:
-    """All watch-derived attributes are populated from controller.getWatchAlarm() and the device dict."""
+async def test_get_watch_functions_reads_values_from_device(coordinator: XploraDataUpdateCoordinator) -> None:
+    """All watch-derived values are read from the device dict."""
     await coordinator.controller.setDevices([DEFAULT_WUID])
     device = coordinator.controller.getDevice(wuid=DEFAULT_WUID)
 
-    await coordinator.get_watch_functions(DEFAULT_WUID, device)
+    values = coordinator.get_watch_functions(DEFAULT_WUID, device)
 
-    assert coordinator.alarm == [
+    assert values["alarm"] == [
         {
             "id": "alarm-1",
             "vendorId": "vendor-alarm-1",
@@ -23,14 +23,14 @@ async def test_get_watch_functions_sets_fields_from_device(coordinator: XploraDa
             "status": "ENABLE",
         }
     ]
-    assert coordinator.silent == device.get("getSilentTime", [])
-    assert coordinator.imei == "imei-0001"
-    assert coordinator.watch_id == DEFAULT_WUID
-    assert coordinator.os_version == "1.2.3"
-    assert coordinator.model == "GPS-Watch"
-    assert coordinator.entity_picture == "https://api.myxplora.com/file?id=file-1"
-    assert coordinator._step_day == 1234
-    assert coordinator._xcoin == 10
+    assert values["silent"] == device.get("getSilentTime", [])
+    assert values["imei"] == "imei-0001"
+    assert values["watch_id"] == DEFAULT_WUID
+    assert values["os_version"] == "1.2.3"
+    assert values["model"] == "GPS-Watch"
+    assert values["entity_picture"] == "https://api.myxplora.com/file?id=file-1"
+    assert values["step_day"] == 1234
+    assert values["xcoin"] == 10
 
 
 async def test_get_watch_functions_imei_defaults_to_wuid_when_missing(
@@ -46,6 +46,6 @@ async def test_get_watch_functions_imei_defaults_to_wuid_when_missing(
         "getWatchUserXCoins": 0,
     }
 
-    await coordinator.get_watch_functions(DEFAULT_WUID, device)
+    values = coordinator.get_watch_functions(DEFAULT_WUID, device)
 
-    assert coordinator.imei == DEFAULT_WUID
+    assert values["imei"] == DEFAULT_WUID

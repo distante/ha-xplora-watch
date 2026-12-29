@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
-from typing import Any, TypeVar
+from typing import Any, TypedDict, TypeVar
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -84,6 +84,53 @@ from .pyxplora_api.status import LocationType, WatchOnlineStatus
 # Return type of a controller-call factory routed through `_with_recovery`.
 _T = TypeVar("_T")
 
+
+class _StatusValues(TypedDict):
+    """A watch's live status, read from its `deviceList` entry (overlaid with the fresh fix)."""
+
+    unread_msg: int
+    battery: int
+    is_charging: bool
+    is_safezone: bool
+    safe_zone_label: str
+    is_online: bool
+
+
+class _LocationValues(TypedDict):
+    """A watch's position, from `get_location`."""
+
+    lat: float | None
+    lng: float | None
+    poi: str | None
+    location_accuracy: int | None
+    locate_type: str | None
+    last_track_time: str | None
+
+
+class _FunctionValues(TypedDict):
+    """A watch's identity, alarms, silent times, steps and XCoins, from `get_watch_functions`."""
+
+    alarm: list[Any]
+    silent: list[Any]
+    imei: str
+    watch_id: str
+    os_version: str
+    model: str
+    entity_picture: str
+    step_day: int | None
+    xcoin: int
+
+
+class _WatchValues(_StatusValues, _LocationValues, _FunctionValues):
+    """Everything one watch's refresh gathers before `get_data` shapes it into `coordinator.data`.
+
+    Typed so a misspelled key fails the type check instead of only failing at runtime.
+    """
+
+    location_name: str | None
+    licence: str | None
+
+
 # Which entities consume each optional per-watch data set, as (platform, unique_id-marker) pairs.
 # The coordinator skips fetching a data set whose consuming entities are all disabled (see
 # `_consumers_all_disabled`). The markers are the `_<watch>_<key>_` segment every unique_id embeds
@@ -113,34 +160,12 @@ STORAGE_VERSION = 1
 class XploraDataUpdateCoordinator(DataUpdateCoordinator):
     """Create XploraDataUpdateCoordinator that manages data updates."""
 
-    location_name: str | None = None
-    licence: str | None = None
+    # Account-level state only. Per-watch values never live here: each refresh keeps them local
+    # (see `data_loop`), so overlapping refreshes can't mix watches.
     controller: PyXploraApi
-    lat: float | None = None
-    lng: float | None = None
-    poi: str | None = None
-    location_accuracy: int = -1
-    locate_type: str = LocationType.UNKNOWN.value
-    last_track_time: str | None = None
-    unread_msg: int = -1
-    battery: int = -1
-    is_charging: bool = False
-    is_safezone: bool = False
-    safe_zone_label: str = ""
-    is_online: bool = False
-    device: dict[str, Any] = {}
     username: str
     user_id: str
     is_admin: dict[str, bool] = {}
-    alarm: list = []
-    silent: list = []
-    imei: str = ""
-    watch_id: str | None = None
-    os_version: str = "n/a"
-    model: str = "GPS-Watch"
-    entity_picture: str = ""
-    _step_day: dict
-    _xcoin: int
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialize Xplora® data updater."""
@@ -567,7 +592,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
                 return True
         return False
 
-    async def _fetch_watch_entry(self, targets: list[str] | None, force_functions: bool = False) -> dict[str, Any]:
+    async def _fetch_watch_entry(self, targets: list[str] | None, force_functions: bool = False) -> None:
         """Resolve the target watch UUIDs and fetch their data via `data_loop`.
 
         Extracted out of `async_update_xplora_data` so the `AuthError` recovery path below
@@ -648,7 +673,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         self._update_is_admin(wuids)
 
         opts = self._resolved
-        return await self.data_loop(
+        await self.data_loop(
             wuids, opts.message, opts.remove_message, opts.auto_mark_read, include_chats=include_chats, include_history=include_history
         )
 
@@ -812,7 +837,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             return list(self.controller.getWatchUserIDs())
         return []
 
-    async def _init_and_fetch(self, targets: list[str] | None, force_functions: bool) -> dict[str, Any]:
+    async def _init_and_fetch(self, targets: list[str] | None, force_functions: bool) -> None:
         """One login-gated network fetch, as a unit routed through `_with_recovery`.
 
         `init(forceLogin=False)` is a cheap no-op once the token is valid (its own
@@ -820,7 +845,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         retry costs nothing -- it just guarantees the fetch always runs against a live session.
         """
         await self.init(aiohttp_client.async_get_clientsession(self.hass))
-        return await self._fetch_watch_entry(targets, force_functions=force_functions)
+        await self._fetch_watch_entry(targets, force_functions=force_functions)
 
     async def _fetch_and_store_xplora_data(self, targets: list[str] | None, force_functions: bool) -> dict[str, Any]:
         """Perform the actual network fetch and store the result (one run per request signature).
@@ -829,10 +854,6 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         this across concurrent callers. Auth recovery is centralized in `_with_recovery`; this
         method only translates the typed exceptions it may surface into `UpdateFailed`.
         """
-        watch_entry = {}
-        if self.data:
-            watch_entry.update(self.data)
-
         # Route the whole login+fetch through the centralized single-flight recovery gate: an
         # expired token (E000004) is recovered once (bounded refresh -> at-most-one re-login) and
         # the fetch retried once, all in `_with_recovery`. Here we only translate the typed
@@ -841,7 +862,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         # "Unexpected error" traceback. Order matters: `XploraConnectionError`/`LoginError`
         # subclass `Error`, so they must precede the generic `Error` clause.
         try:
-            watch_entry.update(await self._with_recovery(lambda: self._init_and_fetch(targets, force_functions)))
+            await self._with_recovery(lambda: self._init_and_fetch(targets, force_functions))
         except RateLimitError as err:
             # Never retry a 429 ourselves -- that's the whole point of RateLimitError bypassing the
             # per-field retry loops; a re-auth inside a rate-limit window worsens a ban.
@@ -855,10 +876,9 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             # Recovery was attempted and could not help (refused refresh + failed re-login, an
             # unknown/empty refresh outcome surfaced as AuthError, or a generic client error).
             raise UpdateFailed(f"Xplora auth failed: {err}") from err
-        if not self.data:
-            self.data = watch_entry
-        else:
-            self.data.update(watch_entry)
+        # `data_loop` already stored each watch into `self.data` the moment it was fetched (see
+        # `_store_watch`), so there is nothing left to merge here. Never merge a copy kept from earlier in
+        # this refresh: it would put back an older watch over a newer overlapping update.
         # Fold the account-wide notification feed into the plain periodic poll only (not on-demand
         # or per-watch refreshes), so it adds no extra requests beyond the ban-defense cadence.
         if targets is None and not force_functions:
@@ -981,7 +1001,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         auto_mark_read: bool = False,
         include_chats: bool = True,
         include_history: bool = False,
-    ) -> dict:
+    ) -> None:
         """Fetch and parse Xplora data.
 
         `include_chats=False` skips the per-watch chat fetch (the `Chats` request) and carries the
@@ -992,55 +1012,66 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         merges the result into the retained, accumulated location-history store (the bounded slice
         the sensor shows is always read from that store, so a skipped fetch just carries it forward).
         """
-        data = {}
+        # Each watch is stored into `self.data` as it finishes (`_store_watch`); start from an empty
+        # dict, never `None`, so an account with no watches still ends up with `{}`.
+        if self.data is None:
+            self.data = {}
         for wuid in wuids:
             self._log.debug("Fetch data from Xplora: %s", wuid[25:])
-            self.device = self.controller.getDevice(wuid=wuid)
+            # Every per-watch value below is a LOCAL of this iteration, never a coordinator
+            # attribute: refreshes with different signatures (a poll racing a `see`, two cards
+            # refreshing different watches) overlap on purpose, and anything parked on `self`
+            # across one of the network waits here would be overwritten by the other refresh,
+            # so one watch would show another's values.
+            device = self.controller.getDevice(wuid=wuid)
             # Force a fresh fix before reading: `deviceList` only carries the watch's *last
             # stored* position/battery, so without this every refresh echoes stale data until
             # something else nudges the watch to report. Trigger a pull-to-refresh here and
             # overlay the result onto the deviceList status below. The return tells us whether
             # the watch actually reported (fix advanced) -> the last-update status.
-            responded = await self._refresh_watch_fix(wuid)
+            responded = await self._refresh_watch_fix(wuid, device)
+            fetched_chats: dict[str, Any] | None = None
             if include_chats:
                 res_chats = await self.controller.getWatchChatsRaw(
                     wuid, limit=message_limit, show_del_msg=remove_message, mark_as_read=auto_mark_read
                 )
                 if isinstance(res_chats, ChatsNew):
                     res_chats = res_chats.to_dict()
-                chats = ChatsNew.from_dict(res_chats).to_dict()
-            else:
-                # Chats are not fetched here -> reuse the last-known messages (updated only by the
-                # `read_message` service) instead of issuing a fresh request.
-                chats = (self.data or {}).get(wuid, {}).get(SENSOR_MESSAGE, {}) or {}
+                fetched_chats = ChatsNew.from_dict(res_chats).to_dict()
 
             # Battery/charging/location/unread-count come from the `deviceList` call
             # `setDevices()` already made (see ISSUE-12), overlaid with the fresh fix above.
-            self.unread_msg = self.device.get("unreadChatMessageCount", -1)
-            self.battery = self.device.get("watch_battery", -1)
-            self.is_charging = self.device.get("watch_charging", False)
-            self.get_location()
-
-            # NOTE: `is_safezone` is intentionally INVERTED relative to its name -- it feeds a
-            # binary_sensor with device_class SAFETY, where `on` means "problem/unsafe". So
-            # `isInSafeZone == True` -> sensor off (safe), outside the zone -> sensor on (alert).
-            self.is_safezone = False if self.device.get("isInSafeZone", False) else True
-            # The watch-reported name of the safezone it is currently in (pure watch report --
-            # the `home_is_safezone` option never touches it). The `current_safezone` sensor
-            # reads this together with `isSafezone` above.
-            self.safe_zone_label = self.device.get(ATTR_SAFEZONE_LABEL) or ""
-
-            self.is_online = (
-                True
-                if self.device.get("getWatchOnlineStatus", WatchOnlineStatus.UNKNOWN.value) == WatchOnlineStatus.ONLINE.value
-                else False
-            )
-
-            await self.get_watch_functions(wuid, self.device)
-            await self.get_map(wuid)
+            status: _StatusValues = {
+                "unread_msg": device.get("unreadChatMessageCount", -1),
+                "battery": device.get("watch_battery", -1),
+                "is_charging": device.get("watch_charging", False),
+                # NOTE: `is_safezone` is intentionally INVERTED relative to its name -- it feeds a
+                # binary_sensor with device_class SAFETY, where `on` means "problem/unsafe". So
+                # `isInSafeZone == True` -> sensor off (safe), outside the zone -> sensor on (alert).
+                "is_safezone": False if device.get("isInSafeZone", False) else True,
+                # The watch-reported name of the safezone it is currently in (pure watch report --
+                # the `home_is_safezone` option never touches it). The `current_safezone` sensor
+                # reads this together with `isSafezone` above.
+                "safe_zone_label": device.get(ATTR_SAFEZONE_LABEL) or "",
+                "is_online": device.get("getWatchOnlineStatus", WatchOnlineStatus.UNKNOWN.value) == WatchOnlineStatus.ONLINE.value,
+            }
+            location = self.get_location(device)
+            location_name, licence = await self.get_map(wuid, location["lat"], location["lng"], location["poi"])
+            values: _WatchValues = {
+                **status,
+                **location,
+                **self.get_watch_functions(wuid, device),
+                "location_name": location_name,
+                "licence": licence,
+            }
             if include_history:
                 await self._fetch_loc_history(wuid)
-            watch_data = self.get_data(wuid, chats)
+            # Chats not fetched here -> carry forward the last-known messages (updated only by the
+            # `read_message` service) instead of issuing a fresh request. Read them HERE, after the
+            # last network wait and right before storing, so messages read while this refresh
+            # waited are not overwritten by older ones.
+            chats = fetched_chats if fetched_chats is not None else (self.data or {}).get(wuid, {}).get(SENSOR_MESSAGE, {}) or {}
+            watch_data = self.get_data(wuid, chats, values)
             # Record the per-watch update outcome. A primary guardian drives location tracking, so
             # the watch accepting the locate request (ok) vs. being off / out of reach (no_response)
             # is a real signal worth surfacing. A secondary guardian frequently cannot trigger a
@@ -1066,12 +1097,24 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
                 responded,
                 self.is_admin.get(wuid, False),
             )
-            data.update(watch_data)
+            self._store_watch(watch_data)
             self._log_watch_values(wuid, watch_data[wuid])
-        return data
 
-    async def _refresh_watch_fix(self, wuid: str) -> bool:
-        """Force a fresh location fix and overlay it onto `self.device`.
+    def _store_watch(self, watch_data: dict[str, Any]) -> None:
+        """Store one freshly fetched watch into the CURRENT `coordinator.data`, right away.
+
+        Stored per watch as it finishes, not once the whole refresh is done: a poll fetches its
+        watches one after another, so holding watch A until watch B is done would let the poll put
+        back its older A over an Update for A that finished in between, and would throw A away if
+        B's fetch then failed. Never write back a copy of `self.data` taken before a network wait
+        either: that would undo another watch's overlapping update. The caller publishes to entities
+        only once the whole refresh has succeeded, but a stored watch is readable from
+        `coordinator.data` right away, and any other publish (an overlapping refresh) shows it.
+        """
+        self.data.update(watch_data)
+
+    async def _refresh_watch_fix(self, wuid: str, device: dict[str, Any]) -> bool:
+        """Force a fresh location fix and overlay it onto this watch's `device` status dict (in place).
 
         Implements a pull-to-refresh sequence (ref:XW-002): tell the watch to take a new fix
         with `askWatchLocate` (its Boolean return is the reachability verdict), then read
@@ -1107,7 +1150,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         # outcome. When the watch accepted, poll briefly to pick up the fix it is about to report;
         # otherwise a single read suffices. `baseline_tm` (deviceList) is only an early-stop hint --
         # it does NOT decide the outcome.
-        baseline_tm = self.device.get("tm")
+        baseline_tm = device.get("tm")
         fresh: dict[str, Any] = {}
         for poll, delay in enumerate(LOCATE_POLL_DELAYS if responded else (0,), start=1):
             if delay:
@@ -1130,8 +1173,8 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         # these map 1:1 onto the keys `get_location()`/battery reads below.
         watch_last_location = fresh.get("watch_last_location") or {}
         if fresh.get("watch_battery") is not None:
-            self.device["watch_battery"] = fresh["watch_battery"]
-        self.device["watch_charging"] = fresh.get("watch_charging", self.device.get("watch_charging", False))
+            device["watch_battery"] = fresh["watch_battery"]
+        device["watch_charging"] = fresh.get("watch_charging", device.get("watch_charging", False))
         for key in (
             ATTR_TRACKER_LAT,
             ATTR_TRACKER_LNG,
@@ -1142,7 +1185,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             ATTR_SAFEZONE_LABEL,
         ):
             if watch_last_location.get(key) is not None:
-                self.device[key] = watch_last_location[key]
+                device[key] = watch_last_location[key]
         # `tm` is the timestamp OF this lat/lng fix and now drives the shown position's age
         # (ADR 0007), so advance it only when the payload actually carried a position -- otherwise a
         # response with a fresh `tm` but null lat/lng would age-stamp an unchanged pin as "just now".
@@ -1151,7 +1194,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             and watch_last_location.get(ATTR_TRACKER_LAT) is not None
             and watch_last_location.get(ATTR_TRACKER_LNG) is not None
         ):
-            self.device["tm"] = watch_last_location["tm"]
+            device["tm"] = watch_last_location["tm"]
         return responded
 
     @staticmethod
@@ -1242,46 +1285,49 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
             chat_count,
         )
 
-    async def get_watch_functions(self, wuid: str, device: dict[str, Any]) -> None:
-        """Get functions that need to be called when a watch is created.
+    def get_watch_functions(self, wuid: str, device: dict[str, Any]) -> _FunctionValues:
+        """Return the watch's alarms, silent times, identity and activity values.
 
-        Reads alarm/silent data from the already-fetched `device` dict (populated by
-        `PyXploraApi._setDevice`) rather than re-fetching from the API -- avoids a redundant
-        login + Alarms request per watch per poll against a rate-limit-sensitive server.
+        Reads the already-fetched `device` dict (populated by `PyXploraApi._setDevice`) rather
+        than re-fetching from the API -- avoids a redundant login + Alarms request per watch per
+        poll against a rate-limit-sensitive server. Returned, not stored on the coordinator, so
+        overlapping refreshes can't mix watches (see `data_loop`).
         """
-        self.alarm = device.get("getWatchAlarm", [])
-        self.silent = device.get("getSilentTime", [])
-
         sw_version: dict[str, Any] = device.get("getWatches", {})
-        self.imei = sw_version.get(ATTR_TRACKER_IMEI, wuid)
-        self.watch_id = wuid
-        self.os_version = sw_version.get("osVersion", "n/a")
-        self.model = sw_version.get("model", "GPS-Watch")
-        self.entity_picture = device.get("getWatchUserIcons", "")
+        return {
+            "alarm": device.get("getWatchAlarm", []),
+            "silent": device.get("getSilentTime", []),
+            "imei": sw_version.get(ATTR_TRACKER_IMEI, wuid),
+            "watch_id": wuid,
+            "os_version": sw_version.get("osVersion", "n/a"),
+            "model": sw_version.get("model", "GPS-Watch"),
+            "entity_picture": device.get("getWatchUserIcons", ""),
+            "step_day": device.get("getWatchUserSteps", {}).get("day"),
+            "xcoin": device.get("getWatchUserXCoins", 0),
+        }
 
-        self._step_day = device.get("getWatchUserSteps", {}).get("day")
-        self._xcoin = device.get("getWatchUserXCoins", 0)
+    def get_location(self, device: dict[str, Any]) -> _LocationValues:
+        """Return the watch's location values from its `device` status dict.
 
-    def get_location(self) -> None:
-        """Get location information from device.
-
-        Sourced entirely from `self.device` (the `deviceList` status subset `setDevices()`
-        already fetched, see ISSUE-12) -- `poi`/`locateType` used to need a separate
-        `loadWatchLocation` call here; `_setDevice` now stores them on the device dict too.
+        Sourced entirely from `device` (the `deviceList` status subset `setDevices()` already
+        fetched, see ISSUE-12) -- `poi`/`locateType` used to need a separate `loadWatchLocation`
+        call here; `_setDevice` now stores them on the device dict too.
         """
-        self.lat = float(self.device.get(ATTR_TRACKER_LAT, 0.0)) if self.device.get(ATTR_TRACKER_LAT, None) else None
-        self.lng = float(self.device.get(ATTR_TRACKER_LNG, 0.0)) if self.device.get(ATTR_TRACKER_LNG, None) else None
-        self.poi = self.device.get(ATTR_TRACKER_POI, None)
-        self.location_accuracy = self.device.get(ATTR_TRACKER_RAD, -1)
-        self.locate_type = self.device.get("locateType", LocationType.UNKNOWN.value)
-        # The shown position's age is the WATCH's own fix time, not our poll time (ADR 0007): expose
-        # the raw `tm` (epoch seconds) as an ISO-8601 UTC string the device_tracker/cards render as a
-        # relative age. Unknown must stay unknown -- fabricating `now()` here would make a stale pin
-        # read "just now", the exact lie ADR 0007 removes.
-        self.last_track_time = self._fix_time_iso(self.device.get("tm"))
+        return {
+            "lat": float(device.get(ATTR_TRACKER_LAT, 0.0)) if device.get(ATTR_TRACKER_LAT, None) else None,
+            "lng": float(device.get(ATTR_TRACKER_LNG, 0.0)) if device.get(ATTR_TRACKER_LNG, None) else None,
+            "poi": device.get(ATTR_TRACKER_POI, None),
+            "location_accuracy": device.get(ATTR_TRACKER_RAD, -1),
+            "locate_type": device.get("locateType", LocationType.UNKNOWN.value),
+            # The shown position's age is the WATCH's own fix time, not our poll time (ADR 0007):
+            # expose the raw `tm` (epoch seconds) as an ISO-8601 UTC string the device_tracker/cards
+            # render as a relative age. Unknown must stay unknown -- fabricating `now()` here would
+            # make a stale pin read "just now", the exact lie ADR 0007 removes.
+            "last_track_time": self._fix_time_iso(device.get("tm")),
+        }
 
-    async def get_map(self, wuid: str) -> None:
-        """Reverse-geocode the current fix to a human-readable address (cached when unchanged).
+    async def get_map(self, wuid: str, lat: float | None, lng: float | None, poi: str | None) -> tuple[str | None, str | None]:
+        """Reverse-geocode a watch's fix to `(address, licence)` (cached when unchanged).
 
         Reverse geocoding (OpenStreetMap / OpenCage, with a Mapbox fallback) is a third-party HTTP
         request issued per watch per refresh. A watch that has not moved echoes the *identical*
@@ -1290,89 +1336,82 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         OpenStreetMap and OpenCage rate-limit. Cache the resolved address per watch keyed on its
         exact fix and reuse it while the fix is unchanged, only hitting the network on a real
         position change. Exact-match (not rounded): any change at all re-geocodes, so a watch that
-        moved can never show a stale address.
+        moved can never show a stale address. `(None, None)` when there is no fix or no address.
         """
-        lat, lng = self.lat, self.lng
         if not (lat and lng):
-            return
+            return None, None
         # Demo mode must be fully network-free (demo.py): synthesize the address from the watch's own
         # POI/coordinates instead of issuing a third-party reverse-geocode request, which would
         # otherwise fail an offline demo setup (the demo controller can't intercept this call).
         if is_demo_account(self._entry.data.get(CONF_EMAIL)):
-            self.location_name = self.poi or f"{lat:.4f}, {lng:.4f}"
-            self.licence = "Xplora® demo data (no reverse geocoding)"
-            return
+            return poi or f"{lat:.4f}, {lng:.4f}", "Xplora® demo data (no reverse geocoding)"
         cached = self._geocode_cache.get(wuid)
         if cached and cached[0] == lat and cached[1] == lng:
             # Same fix as the previous refresh -> reuse the resolved address, skip the request.
-            self.location_name, self.licence = cached[2], cached[3]
             self._log.debug("geocode cache hit for ...%s (fix unchanged) -- skipping reverse-geocode", wuid[25:])
-            return
-        # Clear any carried-over value first: `location_name`/`licence` are shared instance
-        # attributes that are NOT reset per watch, and the providers only assign `location_name`
-        # on a successful lookup (OpenStreetMap only when the response has an address, Mapbox only
-        # when it has features). Without this reset, a provider that returns no address would leave
-        # the previous watch's label in place -- and we would then cache that wrong label.
-        self.location_name = None
-        self.licence = None
+            return cached[2], cached[3]
         if self._maps == MAPS[1]:
-            await self.opencagedata()
+            location_name, licence = await self.opencagedata(lat, lng)
         elif self._maps == MAPS[0]:
-            await self.openstreetmap()
+            location_name, licence = await self.openstreetmap(lat, lng)
         else:
-            return  # no recognized maps provider -> nothing fetched, nothing to cache
-        # Only cache a genuinely-resolved address. A failed/empty lookup leaves `location_name`
-        # None and stays uncached, so the next poll retries it (catching transient provider
-        # hiccups) instead of serving -- and pinning -- a blank for as long as the watch sits still.
-        if self.location_name is not None:
-            self._geocode_cache[wuid] = (lat, lng, self.location_name, self.licence)
+            return None, None  # no recognized maps provider -> nothing fetched, nothing to cache
+        # Only cache a genuinely-resolved address. A failed/empty lookup returns None and stays
+        # uncached, so the next poll retries it (catching transient provider hiccups) instead of
+        # serving -- and pinning -- a blank for as long as the watch sits still.
+        if location_name is not None:
+            self._geocode_cache[wuid] = (lat, lng, location_name, licence)
+        return location_name, licence
 
-    async def mapbox(self) -> None:
-        """Get mapbox information for the location."""
+    async def mapbox(self, lat: float, lng: float) -> tuple[str | None, str | None]:
+        """Reverse-geocode via mapbox.com -> `(address or None, licence)`."""
         language = resolve_language(self._entry)
         # Reuse the shared hass session instead of spinning up (and tearing down) a fresh
         # ClientSession per geocode call -- this runs once per watch per refresh on the maps path.
         session = aiohttp_client.async_get_clientsession(self.hass)
-        url = URL_MAPBOX.format(self.lng, self.lat, API_KEY_MAPBOX, language)
+        url = URL_MAPBOX.format(lng, lat, API_KEY_MAPBOX, language)
         async with session.get(url) as response:
             data = await response.json()
-            if data["features"]:
-                self.location_name = data["features"][0]["place_name"]
-            self.licence = data["attribution"]
+            location_name = data["features"][0]["place_name"] if data["features"] else None
+            return location_name, data["attribution"]
 
-    async def opencagedata(self) -> None:
-        """Get opencagedata.com information for the location.."""
+    async def opencagedata(self, lat: float, lng: float) -> tuple[str | None, str | None]:
+        """Reverse-geocode via opencagedata.com -> `(address, licence)`; mapbox.com on failure."""
+        location_name: str | None = None
         try:
             async with OpenCageGeocodeUA(self._opencage_apikey) as geocoder:
                 results: list[Any] = await geocoder.reverse_geocode_async(
-                    self.lat, self.lng, no_annotations=1, pretty=1, no_record=1, no_dedupe=1, limit=1, abbrv=1
+                    lat, lng, no_annotations=1, pretty=1, no_record=1, no_dedupe=1, limit=1, abbrv=1
                 )
-                self.location_name = results[0]["formatted"]
-                self.licence = (await geocoder.licenses_async(self.lat, self.lng))[0]["url"]
+                location_name = results[0]["formatted"]
+                licence = (await geocoder.licenses_async(lat, lng))[0]["url"]
                 self._log.debug("load address from opencagedata.com")
+                return location_name, licence
         except aiohttp.ContentTypeError:
             self._log.debug("error about open.com using mapbox.com")
-            await self.mapbox()
+            mapbox_name, mapbox_licence = await self.mapbox(lat, lng)
+            # Only the licence call may have failed: keep OpenCage's address if mapbox finds none.
+            return mapbox_name or location_name, mapbox_licence
 
-    async def openstreetmap(self) -> None:
-        """Get OpenStreetMap.org information for the location.."""
+    async def openstreetmap(self, lat: float, lng: float) -> tuple[str | None, str | None]:
+        """Reverse-geocode via openstreetmap.org -> `(address or None, licence)`; mapbox.com on failure."""
         try:
             language = resolve_language(self._entry)
             # Reuse the shared hass session (default maps path -- runs once per watch per refresh).
             session = aiohttp_client.async_get_clientsession(self.hass)
             async with session.get(
-                URL_OPENSTREETMAP.format(self.lat, self.lng, language),
+                URL_OPENSTREETMAP.format(lat, lng, language),
                 timeout=aiohttp.ClientTimeout(DEFAULT_TIMEOUT),
             ) as response:
                 res: dict[str, Any] = await response.json()
-                self.licence = res.get(ATTR_TRACKER_LICENCE)
                 address: dict[str, str] = res.get(ATTR_TRACKER_ADDR, {})
-                if address:
-                    self.location_name = res.get("display_name", "")
-                    self._log.debug("load address from openstreetmap.org")
+                if not address:
+                    return None, res.get(ATTR_TRACKER_LICENCE)
+                self._log.debug("load address from openstreetmap.org")
+                return res.get("display_name", ""), res.get(ATTR_TRACKER_LICENCE)
         except aiohttp.ContentTypeError:
             self._log.debug("error about openstreetmap.org using mapbox.com")
-            await self.mapbox()
+            return await self.mapbox(lat, lng)
 
     @staticmethod
     def _to_epoch_ms(tm: Any) -> int | None:
@@ -1608,34 +1647,36 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         recent = [p for p in full if p[ATTR_HISTORY_TM] >= cutoff]
         return recent[-LOC_HISTORY_ATTR_MAX_POINTS:], len(full)
 
-    def get_data(self, wuid: str, chats: dict[str, Any]) -> dict[str, Any]:
-        """Get data for a given wuid."""
+    def get_data(self, wuid: str, chats: dict[str, Any], values: _WatchValues) -> dict[str, Any]:
+        """Build the `coordinator.data` entry for `wuid` from the values `data_loop` gathered."""
         history_points, history_total = self._bounded_history(wuid)
+        battery = values["battery"]
+        is_online = values["is_online"]
         return {
             wuid: {
-                "unreadMsg": self.unread_msg,
-                ATTR_BATTERY: self.battery if self.battery != -1 else None,
-                "isCharging": self.is_charging if self.battery != -1 else None,
-                "isOnline": self.is_online,
-                "isSafezone": self.is_safezone,
-                ATTR_SAFEZONE_LABEL: self.safe_zone_label,
-                "alarm": self.alarm,
-                "silent": self.silent,
-                "step_day": self._step_day,
-                SENSOR_XCOIN: self._xcoin,
-                ATTR_TRACKER_LAT: self.lat if self.is_online else None,
-                ATTR_TRACKER_LNG: self.lng if self.is_online else None,
-                ATTR_TRACKER_POI: self.poi if self.poi else None,
-                ATTR_LOCATION_NAME: self.location_name,
-                ATTR_TRACKER_IMEI: self.imei,
-                "location_accuracy": self.location_accuracy,
-                "entity_picture": self.entity_picture,
-                "os_version": self.os_version,
-                "model": self.model,
-                "watch_id": self.watch_id,
-                "locateType": self.locate_type,
-                "lastTrackTime": self.last_track_time,
-                ATTR_TRACKER_LICENCE: self.licence,
+                "unreadMsg": values["unread_msg"],
+                ATTR_BATTERY: battery if battery != -1 else None,
+                "isCharging": values["is_charging"] if battery != -1 else None,
+                "isOnline": is_online,
+                "isSafezone": values["is_safezone"],
+                ATTR_SAFEZONE_LABEL: values["safe_zone_label"],
+                "alarm": values["alarm"],
+                "silent": values["silent"],
+                "step_day": values["step_day"],
+                SENSOR_XCOIN: values["xcoin"],
+                ATTR_TRACKER_LAT: values["lat"] if is_online else None,
+                ATTR_TRACKER_LNG: values["lng"] if is_online else None,
+                ATTR_TRACKER_POI: values["poi"] if values["poi"] else None,
+                ATTR_LOCATION_NAME: values["location_name"],
+                ATTR_TRACKER_IMEI: values["imei"],
+                "location_accuracy": values["location_accuracy"],
+                "entity_picture": values["entity_picture"],
+                "os_version": values["os_version"],
+                "model": values["model"],
+                "watch_id": values["watch_id"],
+                "locateType": values["locate_type"],
+                "lastTrackTime": values["last_track_time"],
+                ATTR_TRACKER_LICENCE: values["licence"],
                 SENSOR_MESSAGE: chats,
                 # Bounded recent slice for the sensor attribute; the full retained set (which can
                 # exceed the app's ~3-day window) lives only in the history Store.
@@ -1644,10 +1685,7 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         }
 
     async def message_data(self, wuid: str, message_limit: int, remove_message: bool) -> dict[str, Any]:
-        """Fetch message chats from Xplora."""
-        watch_entry = {}
-        if self.data:
-            watch_entry.update(self.data)
+        """Fetch message chats from Xplora and add them to the watch's current entry."""
         self._log.debug("Fetch message data from Xplora: %s", wuid[25:])
         auto_mark_read = self._resolved.auto_mark_read
         res_chats = await self.controller.getWatchChatsRaw(
@@ -1655,7 +1693,16 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         )
         if isinstance(res_chats, ChatsNew):
             res_chats = res_chats.to_dict()
+        if not res_chats:
+            # `{}` means the fetch failed (an empty thread still comes back as `{"list": []}`):
+            # keep the messages already stored instead of replacing them with none.
+            return res_chats
         chats = ChatsNew.from_dict(res_chats).to_dict()
-        watch_entry.update({wuid: {SENSOR_MESSAGE: chats}})
-        self.data = watch_entry
+        # Add the chats to the watch's CURRENT entry, read after the network wait, as a new dict.
+        # Never replace the entry with only its messages (the watch would lose battery, steps,
+        # position ... until the read finishes) and never write back a copy of `self.data` taken
+        # before the wait (it would undo an overlapping refresh).
+        if self.data is None:
+            self.data = {}
+        self.data[wuid] = {**self.data.get(wuid, {}), SENSOR_MESSAGE: chats}
         return res_chats

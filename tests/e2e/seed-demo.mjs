@@ -102,6 +102,9 @@ export async function seedDemoHa(baseUrl = DEFAULT_URL) {
     if (!start.ok || start.data?.step_id !== "init") fail(`options flow start failed for ${e.title}`, start);
     const input = {};
     for (const f of start.data.data_schema || []) if (f.default !== undefined) input[f.name] = f.default;
+    // Pin "refresh on card render" off rather than trusting the default: with it on, a card's own
+    // refresh could merge with a test's button press and skew the multi-watch timing check.
+    if ("refresh_on_card_render" in input) input.refresh_on_card_render = false;
     const done = await req("POST", `/api/config/config_entries/options/flow/${start.data.flow_id}`, { json: input });
     if (done.data?.type !== "create_entry") fail(`options flow submit failed for ${e.title}`, done);
     console.log(`✓ options set (watch selected): ${e.title}`);
@@ -122,9 +125,14 @@ export async function seedDemoHa(baseUrl = DEFAULT_URL) {
     for (const e of reg) (byDevice[e.device_id] ||= []).push(e.entity_id);
     const pick = (ids, re) => ids.find((id) => re.test(id));
     const views = [], built = [];
+    // Multi-watch personas: every device shares the persona's alias, so a per-device view would
+    // repeat the same path. Collect their devices here and build ONE combined view below.
+    const multiWatch = Object.fromEntries(PERSONAS.filter((p) => p.multiWatch).map((p) => [p.alias, []]));
     for (const [devId, ids] of Object.entries(byDevice)) {
       const name = devName[devId] || devId;
       const anchor = pick(ids, /^device_tracker\./) || pick(ids, /_message/) || pick(ids, /_last_update/) || ids[0];
+      const multi = multiWatch[aliasFromDeviceName(name)];
+      if (multi) { multi.push({ name, anchor }); continue; }
       const alarms = pick(ids, /_alarms/), silents = pick(ids, /_silents/), message = pick(ids, /_message/);
       const cards = [
         { type: "custom:xplora-watch-overview-card", entity: anchor },
@@ -141,6 +149,17 @@ export async function seedDemoHa(baseUrl = DEFAULT_URL) {
       const path = alias && PERSONAS.some((p) => p.alias === alias) ? slug(alias) : slug(name);
       views.push({ title: name, path, cards });
       built.push(`${name} (${cards.length} cards)`);
+    }
+    // One view per multi-watch persona: an overview card + a map card per watch, in name order.
+    for (const [alias, watches] of Object.entries(multiWatch)) {
+      if (!watches.length) continue;
+      watches.sort((a, b) => a.name.localeCompare(b.name));
+      const cards = watches.flatMap(({ anchor }) => [
+        { type: "custom:xplora-watch-overview-card", entity: anchor },
+        { type: "custom:xplora-watch-map-card", entity: anchor },
+      ]);
+      views.push({ title: alias, path: slug(alias), cards });
+      built.push(`${alias} (${watches.length} watches, ${cards.length} cards)`);
     }
     try { await call("lovelace/dashboards/create", { ...DASHBOARD, mode: "storage", show_in_sidebar: true, require_admin: false }); } catch {}
     await call("lovelace/config/save", { url_path: DASHBOARD.url_path, config: { title: DASHBOARD.title, views } });

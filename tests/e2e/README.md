@@ -9,11 +9,13 @@ bundle actually loading, HA's `hui-map-card` really mounting).
 
 All browser/e2e testing runs against the built-in **demo account only**. A real Xplora login is never
 performed and real credentials never go into CI. The demo swap is keyed off the sign-in email
-sentinel (`demo*@xplora-watch.invalid`), so adding a demo entry is fully network-free. Five personas
+sentinel (`demo*@xplora-watch.invalid`), so adding a demo entry is fully network-free. Six personas
 cover the matrix (`tests/e2e/demo-personas.mjs` is the single source of truth): `Dad` (Guardian),
 `Mom` (second Guardian), `Contact` (a non-guardian Contact), `Offline` (a Guardian whose watch is
-offline), and `Error` (a Guardian whose watch loads normally but whose *forced* re-fix fails, so a
-card's Reload button can be seen recovering from a rejected press).
+offline), `Error` (a Guardian whose watch loads normally but whose *forced* re-fix fails, so a
+card's Reload button can be seen recovering from a rejected press), and `Siblings` (one account with
+two watches, "Ella" and "Finn", whose checked values all differ, so refreshing both at once can be
+checked for mixed-up values).
 
 ## Self-contained harness — one command
 
@@ -35,7 +37,8 @@ Every run is fresh (`reuseExistingServer: false`); `seedDemoHa` refuses to doubl
 `seed-demo.mjs` takes a **fresh** HA instance and brings it to a deterministic demo-only state:
 completes onboarding (`admin` / `password`), adds one demo config entry per persona via the
 config-flow REST API, enables the disabled-by-default card entities, builds a per-watch **"Xplora
-Demo"** dashboard (view paths keyed on the persona alias, e.g. `/xplora-demo/dad`), and verifies over
+Demo"** dashboard (view paths keyed on the persona alias, e.g. `/xplora-demo/dad`; the two-watch
+`Siblings` persona gets one combined view, `/xplora-demo/siblings`), and verifies over
 the WebSocket API that every entry loaded. It exports `seedDemoHa(baseUrl)` (imported by
 `globalSetup`) and also runs standalone as a CLI:
 

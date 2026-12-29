@@ -281,6 +281,35 @@ describe("map card — the map surface", () => {
     expect(el.shadowRoot.querySelector(".stub-map")).toBeFalsy(); // gen mismatch aborted the mount
   });
 
+  it("restarts a map build that a detach cancelled when the card is attached again (never stuck 'Loading map…')", async () => {
+    // HA's masonry view moves cards between columns after measuring them: detach + re-attach. If that
+    // lands while the map is still building, the detach cancels the build, and the re-attach must
+    // start it again -- a plain hass push won't, because it only re-renders when the data changed.
+    let resolveFirst;
+    const first = new Promise((r) => (resolveFirst = r));
+    let calls = 0;
+    window.loadCardHelpers = async () => ({
+      createCardElement: () => {
+        calls++;
+        if (calls === 1) return first; // the first build parks here until after the detach
+        const el = document.createElement("div");
+        el.className = "stub-map";
+        return el;
+      },
+    });
+    const el = mount({ device: DEV }, makeHass());
+    await vi.advanceTimersByTimeAsync(0); // the first build parks on createCardElement
+    el.remove(); // detach: cancels the in-flight build
+    document.body.appendChild(el); // re-attach (moved to another column)
+    const stale = document.createElement("div");
+    stale.className = "stub-map";
+    resolveFirst(stale); // the cancelled build finishes; it must not mount
+    await flush();
+    expect(el.shadowRoot.querySelector(".map-body .map-empty")?.textContent ?? null).not.toBe("Loading map…");
+    expect(el.shadowRoot.querySelector(".map-body .stub-map")).toBeTruthy();
+    expect(el.shadowRoot.querySelector(".map-body .stub-map")).not.toBe(stale);
+  });
+
   it("re-attaches (never rebuilds) the embedded map across a re-rendering hass push", async () => {
     const configs = stubMapHelpers();
     const el = mount({ device: DEV }, makeHass({ fixIso: OLD_FIX }));

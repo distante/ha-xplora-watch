@@ -38,28 +38,22 @@ def test_fix_time_iso_normalizes_epoch(epoch, expected) -> None:
 
 
 async def test_get_location_sets_iso_utc_from_raw_epoch(coordinator: XploraDataUpdateCoordinator) -> None:
-    coordinator.device = {"tm": 1700000000, "lat": 52.52, "lng": 13.405}
-
-    coordinator.get_location()
+    location = coordinator.get_location({"tm": 1700000000, "lat": 52.52, "lng": 13.405})
 
     # 1700000000 epoch seconds == 2023-11-14T22:13:20Z, emitted as an offset-aware ISO string.
-    assert coordinator.last_track_time == "2023-11-14T22:13:20+00:00"
+    assert location["last_track_time"] == "2023-11-14T22:13:20+00:00"
 
 
 async def test_get_location_leaves_fix_time_unknown_when_tm_missing(coordinator: XploraDataUpdateCoordinator) -> None:
     """No `tm` -> None. The old code fabricated `datetime.now()`, which made a stale pin read
     'just now' — the exact lie ADR 0007 removes."""
-    coordinator.device = {"lat": 52.52, "lng": 13.405}
+    location = coordinator.get_location({"lat": 52.52, "lng": 13.405})
 
-    coordinator.get_location()
-
-    assert coordinator.last_track_time is None
+    assert location["last_track_time"] is None
 
 
 async def test_get_location_treats_missing_tm_sentinel_as_unknown(coordinator: XploraDataUpdateCoordinator) -> None:
     """`31532399` is pyxplora's placeholder for an absent fix time; it must not surface as a 1971 date."""
-    coordinator.device = {"tm": 31532399, "lat": 52.52, "lng": 13.405}
+    location = coordinator.get_location({"tm": 31532399, "lat": 52.52, "lng": 13.405})
 
-    coordinator.get_location()
-
-    assert coordinator.last_track_time is None
+    assert location["last_track_time"] is None
