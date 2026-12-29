@@ -33,6 +33,7 @@ from custom_components.xplora_watch.const import (
     DEMO_ACCOUNT_EMAIL,
     DEMO_CONTACT_ACCOUNT_EMAIL,
     DEMO_ERROR_ACCOUNT_EMAIL,
+    DEMO_MULTI_WATCH_ACCOUNT_EMAIL,
     DEMO_OFFLINE_ACCOUNT_EMAIL,
     DEMO_SECOND_PARENT_ACCOUNT_EMAIL,
     DEMO_STALE_ACCOUNT_EMAIL,
@@ -51,6 +52,7 @@ from custom_components.xplora_watch.demo import (
     make_controller,
 )
 from custom_components.xplora_watch.pyxplora_api.exception_classes import ConnectionError as XploraConnectionError
+from custom_components.xplora_watch.pyxplora_api.graphql_client import GraphqlClient
 from custom_components.xplora_watch.pyxplora_api.status import WatchOnlineStatus
 
 _ALL_SENTINELS = (
@@ -315,3 +317,24 @@ async def test_demo_account_serves_a_synthetic_notification_feed() -> None:
     assert call.data is not None
     assert call.data.call_number and call.data.call_name
     assert call.data.duration is not None and call.data.call_type in (1, 2)
+
+
+@pytest.mark.parametrize("email", (*_ALL_SENTINELS, DEMO_MULTI_WATCH_ACCOUNT_EMAIL))
+async def test_demo_account_never_sends_a_request_to_xplora(email: str) -> None:
+    """A demo account must stay network-free even for a method it doesn't fake: here `getAppVersion`,
+    which the demo inherits from the real client. Such a call is refused loudly instead of reaching
+    the Xplora server."""
+    controller = await _demo_controller(email)
+    with (
+        patch.object(GraphqlClient, "execute_async", new_callable=AsyncMock, return_value={"data": {}}) as plain,
+        patch.object(GraphqlClient, "ha_execute_async", new_callable=AsyncMock, return_value={"data": {}}) as ha,
+    ):
+        refusal: RuntimeError | None = None
+        try:
+            await controller.getAppVersion()
+        except RuntimeError as err:
+            refusal = err
+
+    sent = [call.kwargs.get("operation_name") for call in (*plain.await_args_list, *ha.await_args_list)]
+    assert sent == [], f"the demo account sent {sent} to the Xplora server"
+    assert refusal is not None and "GetAppVersion" in str(refusal), "the blocked call was not refused loudly"

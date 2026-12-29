@@ -69,6 +69,7 @@ from .const import (
 from .demo_voice import DEMO_VOICE_AMR_B64
 from .pyxplora_api.const import ALL_WATCH_FUNCTIONS, WatchFunction
 from .pyxplora_api.exception_classes import ConnectionError as XploraConnectionError
+from .pyxplora_api.gql_handler_async import GQLHandler, GqlResponse
 from .pyxplora_api.model import ChatsNew, Data, SimpleChat, User
 from .pyxplora_api.pyxplora_api_async import FetchError, PyXploraApi, TokenRefreshOutcome
 from .pyxplora_api.status import ChatType, LocationType, NormalStatus, WatchOnlineStatus
@@ -398,6 +399,23 @@ def make_controller(**kwargs: Any) -> PyXploraApi:
     return PyXploraApi(**kwargs)
 
 
+class _OfflineGQLHandler(GQLHandler):
+    """The demo client's GraphQL handler: refuses every request instead of sending it to Xplora.
+
+    Every Xplora request goes through `runGqlQuery_a`, so this is the one place that keeps a demo
+    account network-free. A method the demo does not fake (e.g. `getAppVersion`) fails loudly here
+    rather than quietly reaching the real server.
+    """
+
+    async def runGqlQuery_a(
+        self,
+        query: str,
+        variables: dict[str, Any] | None = None,
+        operation_name: str | None = None,
+    ) -> GqlResponse:
+        raise RuntimeError(f"a demo account never contacts the Xplora server; refused {operation_name or 'a query'}")
+
+
 class DemoPyXploraApi(PyXploraApi):
     """Drop-in `PyXploraApi` replacement that never talks to the Xplora servers.
 
@@ -422,6 +440,13 @@ class DemoPyXploraApi(PyXploraApi):
         # The last fix time reported per watch, so a responding watch's fix never goes backwards.
         self._last_fix_tm: dict[str, int] = {}
         super().__init__(**kwargs)
+
+    def _reset(self, *args: Any, **kwargs: Any) -> None:
+        """Init the base client's state, then swap in the handler that refuses all network requests."""
+        super()._reset(*args, **kwargs)
+        self._gql_handler = _OfflineGQLHandler(
+            self._countrycode, self._phoneNumber, self._password, self._userLang, self._timeZone, self._email
+        )
 
     def _watch(self, wuid: str | None) -> _DemoWatch:
         """The account's watch with this wuid; the primary watch for an unknown/empty one.
