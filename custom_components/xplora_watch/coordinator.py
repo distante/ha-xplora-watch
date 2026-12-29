@@ -1693,6 +1693,10 @@ class XploraDataUpdateCoordinator(DataUpdateCoordinator):
         )
         if isinstance(res_chats, ChatsNew):
             res_chats = res_chats.to_dict()
+        if not res_chats:
+            # `{}` means the fetch failed (an empty thread still comes back as `{"list": []}`):
+            # keep the messages already stored instead of replacing them with none.
+            return res_chats
         chats = ChatsNew.from_dict(res_chats).to_dict()
         # Add the chats to the watch's CURRENT entry, read after the network wait, as a new dict.
         # Never replace the entry with only its messages (the watch would lose battery, steps,
